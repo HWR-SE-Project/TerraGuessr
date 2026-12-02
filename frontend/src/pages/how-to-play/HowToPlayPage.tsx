@@ -67,7 +67,7 @@ const DISTANCE_PRESETS = [
   { label: 'London ↔ Paris', km: 344 },
   { label: 'London ↔ Rome', km: 1435 },
   { label: 'New York ↔ London', km: 5570 },
-  { label: 'Halfway round Earth', km: 10000 },
+  { label: 'Halfway round Earth', km: 20000 },
 ] as const
 
 export function HowToPlayPage() {
