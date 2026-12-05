@@ -12,7 +12,7 @@
     "dev": "tsx watch src/server.ts",
     "dev:host": "tsx watch --env-file=../.env --env-file=dev-host.env src/server.ts",
     "test": "vitest run --exclude '**/integration/**'",
-    "lint": "eslint .",
+    "lint": "oxlint",
     "test:integration": "vitest run test/integration --no-file-parallelism",
     "db:init": "prisma migrate deploy"
   },
@@ -29,14 +29,11 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/node-cron": "^3.0.11",
-    "@typescript-eslint/eslint-plugin": "^8.0.0",
-    "@typescript-eslint/parser": "^8.0.0",
-    "eslint": "^9.0.0",
+    "oxlint": "^1.93.0",
     "prisma": "5.22.0",
     "tsx": "^4.0.0",
-    "typescript": "^5.0.0",
-    "typescript-eslint": "^8.0.0",
-    "vitest": "^5.1.0"
+    "typescript": "~7.0.2",
+    "vitest": "^5.1.2"
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
