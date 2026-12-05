@@ -1,9 +1,9 @@
 import { randomInt } from 'node:crypto';
 import type { GeographicIntelligence } from '../intelligence/contract.js';
-import { isValidStreetWeather } from '../intelligence/validate.js';
-import { PanoramaError } from './providerErrors.js';
+import { isValidRoundWeather } from '../intelligence/validate.js';
+import { LocationError } from './providerErrors.js';
 import { LOCATION_CATALOG, locationAt } from './locations.js';
-import type { PanoramaProvider, PanoramaTarget } from './provider.js';
+import type { LocationProvider, LocationTarget } from './provider.js';
 import { haversineKm } from '../../domain/distance.js';
 import type { LatLon } from '../../domain/distance.js';
 import { buildRoundScene, type RoundScene } from '../../domain/scene.js';
@@ -21,7 +21,7 @@ export type IntelligenceLookup = (
   options?: IntelligenceLookupOptions,
 ) => Promise<GeographicIntelligence>;
 
-export type PanoramaLocator = (panoId: string) => Promise<LatLon>;
+export type LocationLocator = (locationId: string) => Promise<LatLon>;
 
 /**
  * R01: besides history, exclude any target within
@@ -81,7 +81,7 @@ export function generateSceneSeed(): number {
  */
 export async function selectRoundWithWeather(
   used: number[],
-  provider: PanoramaProvider,
+  provider: LocationProvider,
   intelligence: IntelligenceLookup,
   {
     prefetched,
@@ -91,15 +91,15 @@ export async function selectRoundWithWeather(
     alreadyAttempted = [],
     now = Date.now,
   }: {
-    prefetched?: PanoramaTarget;
-    locate?: PanoramaLocator;
+    prefetched?: LocationTarget;
+    locate?: LocationLocator;
     maxAttempts?: number;
     validAt?: Date;
     alreadyAttempted?: readonly number[];
     now?: () => number;
   } = {},
 ): Promise<{
-  target: PanoramaTarget;
+  target: LocationTarget;
   scene: RoundScene;
   weatherValidUntil: Date;
   attemptedIndices: number[];
@@ -107,8 +107,8 @@ export async function selectRoundWithWeather(
   const triedDistinct = new Set<number>(alreadyAttempted);
   const excluded = new Set<number>([...used, ...alreadyAttempted]);
 
-  const checkTarget = async (target: PanoramaTarget) => {
-    const point = locate ? await locate(target.panoId) : target;
+  const checkTarget = async (target: LocationTarget) => {
+    const point = locate ? await locate(target.locationId) : target;
     // Only weather is required for R03 validation and diorama scene derivation;
     // skip `/v1/elevation` so retries and discarded candidates never double upstream load.
     const weather = (
@@ -118,7 +118,7 @@ export async function selectRoundWithWeather(
     )?.weather;
     if (
       weather &&
-      isValidStreetWeather(weather, Math.max(now(), validAt?.getTime() ?? 0))
+      isValidRoundWeather(weather, Math.max(now(), validAt?.getTime() ?? 0))
     ) {
       const biome =
         target.biome ?? locationAt(target.targetIndex)?.biome ?? 'grasslands';
@@ -158,7 +158,7 @@ export async function selectRoundWithWeather(
     if (valid) return valid;
   }
 
-  throw new PanoramaError(
+  throw new LocationError(
     'No location with available weather data could be found nearby. Please retry.',
     'WEATHER_UNAVAILABLE',
     [...triedDistinct],
@@ -167,6 +167,6 @@ export async function selectRoundWithWeather(
 
 export async function selectValidatedTarget(
   ...args: Parameters<typeof selectRoundWithWeather>
-): Promise<PanoramaTarget> {
+): Promise<LocationTarget> {
   return (await selectRoundWithWeather(...args)).target;
 }

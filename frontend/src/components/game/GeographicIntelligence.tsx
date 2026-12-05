@@ -151,7 +151,7 @@ export function GeographicIntelligence({
 }: {
   load: (roundId: string, signal?: AbortSignal) => Promise<Intelligence>
   roundId: string
-  /** Re-fetch when this changes (e.g. new round/pano). */
+  /** Re-fetch when this changes (e.g. new round/location). */
   roundKey: string
   access?: AdditionalDataAccess
   onUnlock?: () => void

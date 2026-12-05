@@ -12,8 +12,8 @@ describe('singleplayer hot-path database queries', () => {
     const transaction = vi.fn();
 
     const db = {
-      streetGame: { create, deleteMany },
-      streetRound: { findMany: findManyRounds },
+      soloGame: { create, deleteMany },
+      soloRound: { findMany: findManyRounds },
       $transaction: transaction,
     } as unknown as PrismaClient;
 
@@ -42,7 +42,7 @@ describe('singleplayer hot-path database queries', () => {
     });
     const deleteMany = vi.fn().mockResolvedValue({ count: 1 });
     const db = {
-      streetGame: { findUnique, deleteMany },
+      soloGame: { findUnique, deleteMany },
     } as unknown as PrismaClient;
 
     const service = createSingleplayerService({ db });
@@ -67,7 +67,7 @@ describe('singleplayer hot-path database queries', () => {
           id: 'round-42',
           gameId: 'game-1',
           number: 42,
-          panoId: 'loc:0',
+          locationId: 'loc:0',
           targetIndex: 0,
           targetLat: 51.5,
           targetLon: -0.1,
@@ -80,8 +80,8 @@ describe('singleplayer hot-path database queries', () => {
     });
     const updateMany = vi.fn().mockResolvedValue({ count: 1 });
     const db = {
-      streetGame: { findUnique },
-      streetRound: { updateMany },
+      soloGame: { findUnique },
+      soloRound: { updateMany },
     } as unknown as PrismaClient;
 
     const service = createSingleplayerService({ db });
@@ -106,7 +106,7 @@ describe('singleplayer hot-path database queries', () => {
   it('persists finite roundsTotal (matching multiplayer 3..10), defaults omitted/null to endless, and rejects out-of-range counts', async () => {
     const create = vi.fn().mockResolvedValue({ id: 'game-finite-1' });
     const db = {
-      streetGame: { create },
+      soloGame: { create },
     } as unknown as PrismaClient;
 
     const service = createSingleplayerService({ db });
@@ -134,7 +134,7 @@ describe('singleplayer hot-path database queries', () => {
       id: `round-${number}`,
       gameId: 'game-finite',
       number,
-      panoId: `loc:${number}`,
+      locationId: `loc:${number}`,
       targetIndex: number,
       targetLat: 51.5,
       targetLon: -0.1,
@@ -171,7 +171,7 @@ describe('singleplayer hot-path database queries', () => {
       expiresAt: new Date('2100-01-01T00:00:00.000Z'),
       nextRoundNumber: null,
       nextTargetIndex: null,
-      nextPanoId: null,
+      nextLocationId: null,
       nextTargetLat: null,
       nextTargetLon: null,
       nextSceneJson: null,
@@ -183,7 +183,7 @@ describe('singleplayer hot-path database queries', () => {
 
     const provider = vi.fn();
     const db = {
-      streetGame: {
+      soloGame: {
         findUnique: vi.fn().mockResolvedValue(completedGame),
       },
     } as unknown as PrismaClient;

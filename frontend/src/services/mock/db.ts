@@ -106,7 +106,7 @@ export interface MockGame {
   roundsTotal: number | null
   totalScore: number
   activeRound: MockRound | null
-  results: MockStreetResult[]
+  results: MockSoloResult[]
   roundsPlayed: number
   locationHistory: string[]
 }
@@ -124,10 +124,10 @@ export interface MockRound {
   extraDataPointsSpent: number
   guess: { lat: number; lon: number } | null
   attempts: Array<{ lat: number; lon: number }>
-  result: MockStreetResult | null
+  result: MockSoloResult | null
 }
 
-export interface MockStreetResult {
+export interface MockSoloResult {
   roundId: string
   number: number
   guess: { lat: number; lon: number } | null

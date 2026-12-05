@@ -36,9 +36,9 @@ function emptySummaries() {
     },
     gameSessions: {
       cutoff: now,
-      settledStreetRounds: 0,
+      settledSoloRounds: 0,
       settledLobbyResults: 0,
-      deletedStreetGames: 0,
+      deletedSoloGames: 0,
       deletedLobbies: 0,
     },
   };
@@ -100,7 +100,7 @@ describe('background purge scheduler', () => {
       }),
       purgeGameSessions: vi.fn().mockResolvedValue({
         ...summaries.gameSessions,
-        deletedStreetGames: 1,
+        deletedSoloGames: 1,
       }),
     };
 

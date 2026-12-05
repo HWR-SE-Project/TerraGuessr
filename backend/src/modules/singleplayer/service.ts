@@ -1,20 +1,20 @@
 /**
- * Singleplayer service (R20). Holds the orchestration for the Street View
- * singleplayer flow — loading games, selecting validated locations, scoring
- * guesses and archiving results. Routes stay thin: they validate HTTP input
- * and map service results to responses. Game rules live in `domain/`; the
- * panorama provider and weather lookup are injected so this module is testable
- * without the network.
+ * Singleplayer service (R20). Holds the orchestration for the singleplayer
+ * flow — loading games, selecting validated locations, scoring guesses and
+ * archiving results. Routes stay thin: they validate HTTP input and map
+ * service results to responses. Game rules live in `domain/`; the location
+ * provider and weather lookup are injected so this module is testable without
+ * the network.
  */
 
 import { Prisma } from '@prisma/client';
-import type { Difficulty, PrismaClient, StreetRound } from '@prisma/client';
+import type { Difficulty, PrismaClient, SoloRound } from '@prisma/client';
 
 import { prisma } from '../../db/prisma.js';
 import {
   MAX_ROUNDS_TOTAL,
   MIN_ROUNDS_TOTAL,
-  STREET_GAME_TTL_MS,
+  SOLO_GAME_TTL_MS,
 } from '../../config/constants.js';
 import {
   generatePlayerToken,
@@ -44,7 +44,7 @@ import {
 } from '../../domain/archive.js';
 import { buildRoundScene, type RoundScene } from '../../domain/scene.js';
 import { catalogLocationProvider } from './provider.js';
-import type { PanoramaProvider, PanoramaTarget } from './provider.js';
+import type { LocationProvider, LocationTarget } from './provider.js';
 import {
   placeNameForTarget,
   resolveRoundLocation,
@@ -54,7 +54,7 @@ import {
   nextExclusions,
   selectRoundWithWeather,
   type IntelligenceLookup,
-  type PanoramaLocator,
+  type LocationLocator,
 } from './locationSelection.js';
 import {
   buildCandidates,
@@ -65,14 +65,14 @@ import {
   type GuessOrSelectionInput,
 } from './candidates.js';
 import {
-  pendingStreetPrefetch,
-  prefetchNextStreetRound,
+  pendingSoloPrefetch,
+  prefetchNextSoloRound,
 } from './prefetch.js';
 import {
   createRoundWarmPool,
   type RoundWarmPool,
 } from './warmPool.js';
-import { PanoramaError } from './providerErrors.js';
+import { LocationError } from './providerErrors.js';
 import type { GeographicIntelligence } from '../intelligence/contract.js';
 import { createIntelligenceProvider } from '../intelligence/service.js';
 import {
@@ -85,7 +85,7 @@ const DIFFICULTIES = ['easy', 'medium', 'hard'] as const;
 const EMPTY_PREPARATION = {
   nextRoundNumber: null,
   nextTargetIndex: null,
-  nextPanoId: null,
+  nextLocationId: null,
   nextTargetLat: null,
   nextTargetLon: null,
   nextSceneJson: Prisma.DbNull,
@@ -121,10 +121,10 @@ function hasMoreRounds(roundsTotal: number | null | undefined, roundNumber: numb
   return roundsTotal == null || roundNumber < roundsTotal;
 }
 
-export type RoundWithAttempts = Prisma.StreetRoundGetPayload<{
+export type RoundWithAttempts = Prisma.SoloRoundGetPayload<{
   include: { attempts: true };
 }>;
-export type GameWithRounds = Prisma.StreetGameGetPayload<{
+export type GameWithRounds = Prisma.SoloGameGetPayload<{
   include: { rounds: { include: { attempts: true } } };
 }>;
 
@@ -134,8 +134,8 @@ export type GuessBody =
 
 export interface SingleplayerServiceOptions {
   db?: PrismaClient;
-  provider?: PanoramaProvider;
-  locate?: PanoramaLocator;
+  provider?: LocationProvider;
+  locate?: LocationLocator;
   intelligence?: IntelligenceLookup;
   warmPool?: RoundWarmPool;
 }
@@ -145,7 +145,7 @@ export function conflict(message: string): AppError {
 }
 
 function roundScene(
-  round: Pick<StreetRound, 'sceneJson' | 'placeName' | 'targetIndex' | 'targetLat' | 'targetLon'>,
+  round: Pick<SoloRound, 'sceneJson' | 'placeName' | 'targetIndex' | 'targetLat' | 'targetLon'>,
 ): RoundScene {
   if (round.sceneJson && typeof round.sceneJson === 'object') {
     return round.sceneJson as unknown as RoundScene;
@@ -159,7 +159,7 @@ function roundScene(
   });
 }
 
-function storedCandidates(round: Pick<StreetRound, 'candidatesJson'>): CandidateOption[] | null {
+function storedCandidates(round: Pick<SoloRound, 'candidatesJson'>): CandidateOption[] | null {
   return round.candidatesJson as unknown as CandidateOption[] | null;
 }
 
@@ -250,10 +250,10 @@ export function createSingleplayerService(
     createRoundWarmPool({ provider, intelligence, locate });
 
   async function resolveRoundPoint(
-    round: Pick<StreetRound, 'panoId' | 'targetLat' | 'targetLon'>,
+    round: Pick<SoloRound, 'locationId' | 'targetLat' | 'targetLon'>,
   ): Promise<LatLon> {
     return locate
-      ? locate(round.panoId)
+      ? locate(round.locationId)
       : { lat: round.targetLat, lon: round.targetLon };
   }
 
@@ -271,7 +271,7 @@ export function createSingleplayerService(
     token: string | undefined,
   ): Promise<GameHeader> {
     if (typeof token !== 'string') throw new GameNotFoundError();
-    const game = await db.streetGame.findUnique({
+    const game = await db.soloGame.findUnique({
       where: { id: gameId },
       select: {
         id: true,
@@ -296,7 +296,7 @@ export function createSingleplayerService(
     token: string | undefined,
   ): Promise<GameWithRounds> {
     if (typeof token !== 'string') throw new GameNotFoundError();
-    const game = await db.streetGame.findUnique({
+    const game = await db.soloGame.findUnique({
       where: { id: gameId },
       include: {
         rounds: { orderBy: { number: 'asc' }, include: roundInclude() },
@@ -323,7 +323,7 @@ export function createSingleplayerService(
   ): Promise<{ game: GameHeader; round: RoundWithAttempts }> {
     if (typeof token !== 'string') throw new GameNotFoundError();
     const load = async () => {
-      const game = await db.streetGame.findUnique({
+      const game = await db.soloGame.findUnique({
         where: { id: gameId },
         include: {
           rounds: {
@@ -377,7 +377,7 @@ export function createSingleplayerService(
     // The archive write is part of the same transaction as the score lock: a
     // failed archive must not leave a completed round permanently unarchived.
     const finalized = await db.$transaction(async (tx) => {
-      const updated = await tx.streetRound.updateMany({
+      const updated = await tx.soloRound.updateMany({
         where: { id: round.id, score: null },
         data: {
           guessLat: guess?.lat ?? null,
@@ -427,7 +427,7 @@ export function createSingleplayerService(
     // (no-op if already prepared with fresh weather while this round was played),
     // unless this was the final round of a finite-length session.
     if (hasMoreRounds(game.roundsTotal, round.number)) {
-      void prefetchNextStreetRound(
+      void prefetchNextSoloRound(
         game.id,
         round.number + 1,
         db,
@@ -460,7 +460,7 @@ export function createSingleplayerService(
   }
 
   async function roundWithAttempts(id: string): Promise<RoundWithAttempts> {
-    return db.streetRound.findUniqueOrThrow({
+    return db.soloRound.findUniqueOrThrow({
       where: { id },
       include: roundInclude(),
     });
@@ -470,7 +470,7 @@ export function createSingleplayerService(
     game: Pick<GameHeader, 'id' | 'difficulty' | 'roundsTotal'>,
     nextNumber: number,
     usedIndices: number[],
-    target: PanoramaTarget,
+    target: LocationTarget,
     scene: RoundScene,
   ) {
     const rules = gameRulesFor(game.difficulty);
@@ -481,11 +481,11 @@ export function createSingleplayerService(
         ? buildCandidates(target.targetIndex, usedIndices)
         : null;
     try {
-      const round = await db.streetRound.create({
+      const round = await db.soloRound.create({
         data: {
           gameId: game.id,
           number: nextNumber,
-          panoId: target.panoId,
+          locationId: target.locationId,
           targetIndex: target.targetIndex,
           targetLat: target.lat,
           targetLon: target.lon,
@@ -505,7 +505,7 @@ export function createSingleplayerService(
       // clicking Next round returns immediately even with slow upstream forecasts,
       // unless this is the final round of a finite session.
       if (hasMoreRounds(game.roundsTotal, nextNumber)) {
-        void prefetchNextStreetRound(
+        void prefetchNextSoloRound(
           game.id,
           nextNumber + 1,
           db,
@@ -517,7 +517,7 @@ export function createSingleplayerService(
       return publicRound(round, rules);
     } catch (error) {
       if (!isUniqueConstraintError(error)) throw error;
-      const existing = await db.streetRound.findUniqueOrThrow({
+      const existing = await db.soloRound.findUniqueOrThrow({
         where: { gameId_number: { gameId: game.id, number: nextNumber } },
         include: roundInclude(),
       });
@@ -538,13 +538,13 @@ export function createSingleplayerService(
     const playerToken = generatePlayerToken();
     const difficulty = parseDifficulty(input.difficulty);
     const roundsTotal = parseRoundsTotal(input.roundsTotal);
-    const game = await db.streetGame.create({
+    const game = await db.soloGame.create({
       data: {
         playerTokenHash: hashPlayerToken(playerToken),
         ownerUserId: input.ownerUserId,
         difficulty,
         roundsTotal,
-        expiresAt: new Date(Date.now() + STREET_GAME_TTL_MS),
+        expiresAt: new Date(Date.now() + SOLO_GAME_TTL_MS),
       },
     });
     if (!input.startFirstRound) {
@@ -574,7 +574,7 @@ export function createSingleplayerService(
       };
     } catch (error) {
       // Avoid leaving behind an orphaned empty game when Round 1 selection fails.
-      await db.streetGame.deleteMany({ where: { id: game.id } }).catch(() => {});
+      await db.soloGame.deleteMany({ where: { id: game.id } }).catch(() => {});
       throw error;
     }
   }
@@ -624,11 +624,11 @@ export function createSingleplayerService(
     token: string | undefined,
   ): Promise<void> {
     // Finalizes ("Ends") the session: the player explicitly chose to stop
-    // rather than let it expire naturally. A hard delete cascades StreetRound
+    // rather than let it expire naturally. A hard delete cascades SoloRound
     // (see schema) but never touches GameResult, so already-scored
     // authenticated rounds remain in the durable archive (R18) untouched.
     const game = await ownedHeader(gameId, token);
-    await db.streetGame.deleteMany({ where: { id: game.id } });
+    await db.soloGame.deleteMany({ where: { id: game.id } });
   }
 
   async function startRound(gameId: string, token: string | undefined) {
@@ -644,7 +644,7 @@ export function createSingleplayerService(
 
     // R12/R13: if background preparation for this round is already in flight,
     // join it instead of issuing duplicate provider/weather calls.
-    const pending = pendingStreetPrefetch(game.id, nextNumber);
+    const pending = pendingSoloPrefetch(game.id, nextNumber);
     if (pending) {
       await pending;
       game = await ownedSettled(gameId, token);
@@ -653,19 +653,19 @@ export function createSingleplayerService(
     }
 
     const usedIndices = game.rounds.map((r) => r.targetIndex);
-    const persistRound = (target: PanoramaTarget, scene: RoundScene) =>
+    const persistRound = (target: LocationTarget, scene: RoundScene) =>
       persistNewRound(game, nextNumber, usedIndices, target, scene);
 
     const matchesNext =
       game.nextRoundNumber === nextNumber ||
-      (game.nextRoundNumber === null && game.nextPanoId !== null);
+      (game.nextRoundNumber === null && game.nextLocationId !== null);
 
     // R13: if prefetch already exhausted all 3 distinct locations for this
     // upcoming round, report 503 immediately without fetching a 4th location.
     // Clear the exhausted record after reporting so an explicit manual retry
     // from the error screen can recover.
     if (matchesNext && game.nextExhausted) {
-      await db.streetGame.updateMany({
+      await db.soloGame.updateMany({
         where: {
           id: game.id,
           nextRoundNumber: game.nextRoundNumber,
@@ -673,7 +673,7 @@ export function createSingleplayerService(
         },
         data: EMPTY_PREPARATION,
       });
-      throw new PanoramaError(
+      throw new LocationError(
         'No location with available weather data could be found nearby. Please retry.',
         'WEATHER_UNAVAILABLE',
         game.nextAttemptedIndices,
@@ -682,22 +682,22 @@ export function createSingleplayerService(
 
     // R12 fast path: consume a prepared target if one is ready. The conditional
     // update claims it atomically so concurrent callers never double-consume it.
-    let prefetched: PanoramaTarget | undefined;
+    let prefetched: LocationTarget | undefined;
     let alreadyAttempted: number[] = [];
     if (
       matchesNext &&
-      game.nextPanoId != null &&
+      game.nextLocationId != null &&
       game.nextTargetIndex != null &&
       game.nextTargetLat != null &&
       game.nextTargetLon != null
     ) {
-      const claimed = await db.streetGame.updateMany({
-        where: { id: game.id, nextPanoId: game.nextPanoId },
+      const claimed = await db.soloGame.updateMany({
+        where: { id: game.id, nextLocationId: game.nextLocationId },
         data: EMPTY_PREPARATION,
       });
       if (claimed.count) {
         prefetched = {
-          panoId: game.nextPanoId,
+          locationId: game.nextLocationId,
           targetIndex: game.nextTargetIndex,
           lat: game.nextTargetLat,
           lon: game.nextTargetLon,
@@ -716,7 +716,7 @@ export function createSingleplayerService(
       }
     } else if (matchesNext && game.nextAttemptedIndices.length > 0) {
       alreadyAttempted = game.nextAttemptedIndices;
-      await db.streetGame.updateMany({
+      await db.soloGame.updateMany({
         where: { id: game.id, nextRoundNumber: game.nextRoundNumber },
         data: EMPTY_PREPARATION,
       });
@@ -768,10 +768,10 @@ export function createSingleplayerService(
     const data = initiallyUnlocked
       ? await intelligence(point.lat, point.lon)
       : await intelligence(point.lat, point.lon, { includeEnvironment: false });
-    const current = await db.streetRound.findUnique({
+    const current = await db.soloRound.findUnique({
       where: { id: round.id },
     });
-    if (!current || current.panoId !== round.panoId || current.score !== null)
+    if (!current || current.locationId !== round.locationId || current.score !== null)
       throw conflict('The round changed. Request clues for the current round.');
     const { unlocked } = extraDataAccess(
       {
@@ -803,7 +803,7 @@ export function createSingleplayerService(
       body,
       storedCandidates(round),
     );
-    await db.streetRound.updateMany({
+    await db.soloRound.updateMany({
       where: { id: round.id, score: null },
       data: { selectionLat: point.lat, selectionLon: point.lon },
     });
@@ -819,7 +819,7 @@ export function createSingleplayerService(
     if (round.score !== null) throw conflict('This round has already ended.');
     if (rules.extraData.mode === 'free') {
       if (round.additionalDataUnlockedAt === null) {
-        await db.streetRound.updateMany({
+        await db.soloRound.updateMany({
           where: { id: round.id, score: null },
           data: { additionalDataUnlockedAt: new Date() },
         });
@@ -843,7 +843,7 @@ export function createSingleplayerService(
                 now,
               ),
             };
-      await db.streetRound.updateMany({
+      await db.soloRound.updateMany({
         where: { id: round.id, score: null, additionalDataUnlockedAt: null },
         data,
       });
@@ -889,16 +889,16 @@ export function createSingleplayerService(
     const now = new Date();
     // Guard against concurrent unlock or guess submission during the upstream
     // weather fetch so retries can never erase paid penalties or orphan attempts.
-    const changed = await db.streetRound.updateMany({
+    const changed = await db.soloRound.updateMany({
       where: {
         id: current.id,
         score: null,
-        panoId: current.panoId,
+        locationId: current.locationId,
         additionalDataUnlockedAt: null,
         attempts: { none: {} },
       },
       data: {
-        panoId: target.panoId,
+        locationId: target.locationId,
         targetIndex: target.targetIndex,
         targetLat: target.lat,
         targetLon: target.lon,
@@ -928,12 +928,12 @@ export function createSingleplayerService(
       game.nextTargetIndex !== null &&
       nextExclusions(updatedUsed).includes(game.nextTargetIndex)
     ) {
-      await db.streetGame.updateMany({
+      await db.soloGame.updateMany({
         where: { id: game.id, nextRoundNumber: current.number + 1 },
         data: EMPTY_PREPARATION,
       });
       if (hasMoreRounds(game.roundsTotal, current.number)) {
-        void prefetchNextStreetRound(
+        void prefetchNextSoloRound(
           game.id,
           current.number + 1,
           db,
@@ -962,14 +962,14 @@ export function createSingleplayerService(
     const actual = await resolveRoundPoint(round);
 
     const outcome = await db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "StreetRound" WHERE "id" = ${round.id} FOR UPDATE`;
-      const latest = await tx.streetRound.findUniqueOrThrow({
+      await tx.$queryRaw`SELECT "id" FROM "SoloRound" WHERE "id" = ${round.id} FOR UPDATE`;
+      const latest = await tx.soloRound.findUniqueOrThrow({
         where: { id: round.id },
         include: roundInclude(),
       });
-      if (latest.panoId !== round.panoId) {
+      if (latest.locationId !== round.locationId) {
         throw conflict(
-          'The panorama changed. Reload the current round before guessing.',
+          'The location changed. Reload the current round before guessing.',
         );
       }
       if (latest.score !== null) {
@@ -1004,7 +1004,7 @@ export function createSingleplayerService(
       const { distanceKm, score } = evaluateGuess(point, actual);
       let createdAttempt;
       try {
-        createdAttempt = await tx.streetRoundAttempt.create({
+        createdAttempt = await tx.soloRoundAttempt.create({
           data: {
             roundId: round.id,
             attemptNumber: decision.attemptNumber,
@@ -1024,7 +1024,7 @@ export function createSingleplayerService(
       }
 
       if (!decision.finalizes) {
-        await tx.streetRound.updateMany({
+        await tx.soloRound.updateMany({
           where: { id: round.id, score: null },
           data: { selectionLat: null, selectionLon: null },
         });
@@ -1045,7 +1045,7 @@ export function createSingleplayerService(
         pointsSpent: latest.additionalDataPointsSpent,
       });
 
-      const locked = await tx.streetRound.update({
+      const locked = await tx.soloRound.update({
         where: { id: round.id },
         data: {
           selectionLat: point.lat,
@@ -1100,7 +1100,7 @@ export function createSingleplayerService(
     });
 
     if (outcome.shouldPrefetch && hasMoreRounds(game.roundsTotal, round.number)) {
-      void prefetchNextStreetRound(
+      void prefetchNextSoloRound(
         game.id,
         round.number + 1,
         db,
@@ -1123,14 +1123,14 @@ export function createSingleplayerService(
     const actual = await resolveRoundPoint(round);
 
     const outcome = await db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "StreetRound" WHERE "id" = ${round.id} FOR UPDATE`;
-      const latest = await tx.streetRound.findUniqueOrThrow({
+      await tx.$queryRaw`SELECT "id" FROM "SoloRound" WHERE "id" = ${round.id} FOR UPDATE`;
+      const latest = await tx.soloRound.findUniqueOrThrow({
         where: { id: round.id },
         include: roundInclude(),
       });
-      if (latest.panoId !== round.panoId) {
+      if (latest.locationId !== round.locationId) {
         throw conflict(
-          'The panorama changed. Reload the current round before finishing.',
+          'The location changed. Reload the current round before finishing.',
         );
       }
       if (latest.score !== null) {
@@ -1152,7 +1152,7 @@ export function createSingleplayerService(
         pointsSpent: latest.additionalDataPointsSpent,
       });
 
-      const locked = await tx.streetRound.update({
+      const locked = await tx.soloRound.update({
         where: { id: round.id },
         data: {
           selectionLat: null,
@@ -1207,7 +1207,7 @@ export function createSingleplayerService(
     });
 
     if (outcome.shouldPrefetch && hasMoreRounds(game.roundsTotal, round.number)) {
-      void prefetchNextStreetRound(
+      void prefetchNextSoloRound(
         game.id,
         round.number + 1,
         db,

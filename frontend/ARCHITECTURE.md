@@ -37,8 +37,8 @@ frontend/src/
   components/
     ui/                       Button, IconButton, Input, Switch, Slider, Dialog, Dropdown, Logo, Icon
     layout/                   Header (nav + account menu), SiteLayout, GameLayout
-    game/                     StreetView, GuessMap, GeographicIntelligence,
-                              DifficultyPicker, CandidateList, Timer, TopHud, googleMaps
+    game/                     RoundStage, GuessMap, GeographicIntelligence,
+                              DifficultyPicker, CandidateList, Timer, TopHud
   scene/                      R3F: Planet, Character, HomeScene, AvatarPreview, CosmicBackground, avatar
   pages/                      home, auth, singleplayer, multiplayer, settings, avatar, how-to-play
   assets/                     GLB models, earth fallback image, Google logo
@@ -78,12 +78,10 @@ The mock layer mirrors the backend routes faithfully:
 | `api.auth.*` | `backend/src/modules/auth/routes.ts` |
 | `api.singleplayer.*` | `backend/src/modules/singleplayer/routes.ts` |
 | `api.lobby.*` | `backend/src/modules/lobbies/routes.ts` |
-| `api.geo.resolvePano` | Google Street View panorama lookup (server-side) |
 
 Mock-only behaviours (clearly documented, never presented as real):
 - Multiplayer bots (`BOT_NAMES`) stand in for other players.
 - Auth auto-verifies on register and persists to `localStorage`.
-- `resolvePano` reads the local location catalogue by id.
 
 ## 3D scene
 

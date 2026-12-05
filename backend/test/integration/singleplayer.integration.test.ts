@@ -3,10 +3,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import Fastify from 'fastify';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { registerSingleplayerRoutes } from '../../src/modules/singleplayer/routes.js';
-import { pendingStreetPrefetch } from '../../src/modules/singleplayer/prefetch.js';
+import { pendingSoloPrefetch } from '../../src/modules/singleplayer/prefetch.js';
 import { createIntelligenceProvider } from '../../src/modules/intelligence/service.js';
 import { registerErrorHandler } from '../../src/plugins/errorHandler.js';
-import { PanoramaError } from '../../src/modules/singleplayer/provider.js';
+import { LocationError } from '../../src/modules/singleplayer/provider.js';
 import { haversineKm } from '../../src/domain/distance.js';
 import { scoreForDistance } from '../../src/domain/scoring.js';
 import { createUserSession } from '../../src/modules/auth/service.js';
@@ -61,12 +61,12 @@ async function signIn(db: PrismaClient, name: string) {
 }
 
 // Real PostgreSQL persistence and HTTP validation, explicit provider doubles.
-describe('Street View singleplayer lifecycle (database integration; provider doubles)', () => {
+describe('Singleplayer lifecycle (database integration; provider doubles)', () => {
   const db = new PrismaClient();
   const app = Fastify();
   const ids: string[] = [];
   const provider = vi.fn(async (used: number[]) => ({
-    panoId: `test-only-pano-${used.length}`,
+    locationId: `test-only-loc-${used.length}`,
     targetIndex: used.length,
     lat: 50,
     lon: 10,
@@ -80,7 +80,7 @@ describe('Street View singleplayer lifecycle (database integration; provider dou
   });
   afterAll(async () => {
     await app.close();
-    await db.streetGame.deleteMany({ where: { id: { in: ids } } });
+    await db.soloGame.deleteMany({ where: { id: { in: ids } } });
     await db.$disconnect();
   });
   async function create() {
@@ -144,7 +144,7 @@ describe('Street View singleplayer lifecycle (database integration; provider dou
         'submittedCandidateIds',
         'submittedGuesses',
       ]);
-      expect(round).not.toHaveProperty('panoId');
+      expect(round).not.toHaveProperty('locationId');
       expect(round.scene).toMatchObject({
         biome: expect.any(String),
         weather: expect.any(String),
@@ -337,14 +337,14 @@ describe('Street View singleplayer lifecycle (database integration; provider dou
     );
     expect(responses.map((r) => r.statusCode).sort()).toEqual([200, 409]);
     expect(
-      await db.streetRound.findMany({
+      await db.soloRound.findMany({
         where: { gameId: auth.id, score: { not: null } },
       }),
     ).toHaveLength(1);
   });
   it('recovers provider failures without creating fake rounds', async () => {
     const auth = await create();
-    provider.mockRejectedValueOnce(new PanoramaError('No coverage.'));
+    provider.mockRejectedValueOnce(new LocationError('No coverage.'));
     const failed = await app.inject({
       method: 'POST',
       url: `${auth.base}/rounds`,
@@ -352,7 +352,7 @@ describe('Street View singleplayer lifecycle (database integration; provider dou
     });
     expect(failed.statusCode).toBe(503);
     expect(failed.json().error.message).toBe('No coverage.');
-    expect(await db.streetRound.count({ where: { gameId: auth.id } })).toBe(0);
+    expect(await db.soloRound.count({ where: { gameId: auth.id } })).toBe(0);
     expect(
       (
         await app.inject({
@@ -365,7 +365,7 @@ describe('Street View singleplayer lifecycle (database integration; provider dou
   });
   it('rejects expired sessions', async () => {
     const auth = await create();
-    await db.streetGame.update({
+    await db.soloGame.update({
       where: { id: auth.id },
       data: { expiresAt: new Date(0) },
     });
@@ -385,7 +385,7 @@ describe('abandoning an expedition (explicit exit, database integration)', () =>
     registerSingleplayerRoutes(app, {
       db,
       provider: async (used) => ({
-        panoId: `abandon-pano-${used.length}`,
+        locationId: `abandon-loc-${used.length}`,
         targetIndex: used.length,
         lat: 50,
         lon: 10,
@@ -397,7 +397,7 @@ describe('abandoning an expedition (explicit exit, database integration)', () =>
   afterAll(async () => {
     await app.close();
     await db.gameResult.deleteMany({ where: { sessionId: { in: ids } } });
-    await db.streetGame.deleteMany({ where: { id: { in: ids } } });
+    await db.soloGame.deleteMany({ where: { id: { in: ids } } });
     await db.user.deleteMany({ where: { id: { in: userIds } } });
     await db.$disconnect();
   });
@@ -456,7 +456,7 @@ describe('abandoning an expedition (explicit exit, database integration)', () =>
       (await app.inject({ url: auth.base, headers: auth.headers })).statusCode,
     ).toBe(404);
     expect(
-      await db.streetRound.count({ where: { id: { in: [first.id, second.id] } } }),
+      await db.soloRound.count({ where: { id: { in: [first.id, second.id] } } }),
     ).toBe(0);
     const archived = await db.gameResult.findUniqueOrThrow({
       where: { id: `solo:${first.id}` },
@@ -476,7 +476,7 @@ describe('abandoning an expedition (explicit exit, database integration)', () =>
   });
 });
 
-describe('Street View scoring availability (real database; provider doubles)', () => {
+describe('Singleplayer scoring availability (real database; provider doubles)', () => {
   const db = new PrismaClient();
   const app = Fastify();
   let id: string | undefined;
@@ -487,7 +487,7 @@ describe('Street View scoring availability (real database; provider doubles)', (
       db,
       locate,
       provider: async () => ({
-        panoId: 'test-only-pano',
+        locationId: 'test-only-loc',
         targetIndex: 0,
         lat: 50,
         lon: 10,
@@ -497,10 +497,10 @@ describe('Street View scoring availability (real database; provider doubles)', (
   });
   afterAll(async () => {
     await app.close();
-    if (id) await db.streetGame.delete({ where: { id } });
+    if (id) await db.soloGame.delete({ where: { id } });
     await db.$disconnect();
   });
-  it('does not score or lock a guess if its panorama position cannot be verified', async () => {
+  it('does not score or lock a guess if its location position cannot be verified', async () => {
     const auth = (
       await app.inject({ method: 'POST', url: '/api/singleplayer/games' })
     ).json();
@@ -510,10 +510,10 @@ describe('Street View scoring availability (real database; provider doubles)', (
     const round = (
       await app.inject({ method: 'POST', url: `${base}/rounds`, headers })
     ).json();
-    await pendingStreetPrefetch(id, 2);
+    await pendingSoloPrefetch(id, 2);
     locate.mockRejectedValueOnce(
-      new PanoramaError(
-        'The panorama position could not be verified. Please retry.',
+      new LocationError(
+        'The location position could not be verified. Please retry.',
       ),
     );
     const request = {
@@ -525,18 +525,18 @@ describe('Street View scoring availability (real database; provider doubles)', (
     const failed = await app.inject(request);
     expect(failed.statusCode).toBe(503);
     expect(failed.json().error).toEqual({
-      code: 'PANORAMA_UNAVAILABLE',
-      message: 'The panorama position could not be verified. Please retry.',
+      code: 'LOCATION_UNAVAILABLE',
+      message: 'The location position could not be verified. Please retry.',
     });
     expect(
-      (await db.streetRound.findUniqueOrThrow({ where: { id: round.id } }))
+      (await db.soloRound.findUniqueOrThrow({ where: { id: round.id } }))
         .score,
     ).toBeNull();
     expect((await app.inject(request)).statusCode).toBe(200);
   });
 });
 
-describe('replacing unavailable Street View locations (database integration)', () => {
+describe('replacing unavailable locations (database integration)', () => {
   const db = new PrismaClient();
   const app = Fastify();
   const ids: string[] = [];
@@ -548,13 +548,13 @@ describe('replacing unavailable Street View locations (database integration)', (
     registerSingleplayerRoutes(app, {
       db,
       provider: async (used) => ({
-        panoId: `retry-test-pano-${used.length}`,
+        locationId: `retry-test-loc-${used.length}`,
         targetIndex: used.length,
         lat: 50,
         lon: 10,
       }),
-      locate: async (panoId) => {
-        if (pauseLookup && panoId === 'retry-test-pano-0') {
+      locate: async (locationId) => {
+        if (pauseLookup && locationId === 'retry-test-loc-0') {
           locating?.();
           await new Promise<void>((resolve) => {
             release = resolve;
@@ -568,7 +568,7 @@ describe('replacing unavailable Street View locations (database integration)', (
   afterAll(async () => {
     release?.();
     await app.close();
-    await db.streetGame.deleteMany({ where: { id: { in: ids } } });
+    await db.soloGame.deleteMany({ where: { id: { in: ids } } });
     await db.$disconnect();
   });
   async function start() {
@@ -596,8 +596,8 @@ describe('replacing unavailable Street View locations (database integration)', (
       attemptsUsed: 0,
       attemptsTotal: 2,
     });
-    const storedAfterRetry = await db.streetRound.findUniqueOrThrow({ where: { id: round.id } });
-    expect(storedAfterRetry.panoId).not.toBe('retry-test-pano-0');
+    const storedAfterRetry = await db.soloRound.findUniqueOrThrow({ where: { id: round.id } });
+    expect(storedAfterRetry.locationId).not.toBe('retry-test-loc-0');
     const before = (await app.inject({ url: base, headers })).json();
     expect(before.results).toEqual([]);
     expect(before.totalScore).toBe(0);
@@ -639,11 +639,11 @@ describe('replacing unavailable Street View locations (database integration)', (
     release?.();
     const scored = await guess;
     expect(scored.statusCode).toBe(409);
-    const persisted = await db.streetRound.findUniqueOrThrow({
+    const persisted = await db.soloRound.findUniqueOrThrow({
       where: { id: round.id },
     });
     expect(persisted.score).toBeNull();
-    expect(persisted.panoId).not.toBe('retry-test-pano-0');
+    expect(persisted.locationId).not.toBe('retry-test-loc-0');
     pauseLookup = false;
   });
 });
@@ -653,7 +653,7 @@ describe('difficulty levels and list-mode candidates', () => {
   const app = Fastify();
   const ids: string[] = [];
   const provider = vi.fn(async (used: number[]) => ({
-    panoId: `difficulty-pano-${used.length}`,
+    locationId: `difficulty-loc-${used.length}`,
     targetIndex: used.length,
     lat: 50,
     lon: 10,
@@ -669,7 +669,7 @@ describe('difficulty levels and list-mode candidates', () => {
   });
   afterAll(async () => {
     await app.close();
-    await db.streetGame.deleteMany({ where: { id: { in: ids } } });
+    await db.soloGame.deleteMany({ where: { id: { in: ids } } });
     await db.$disconnect();
   });
   async function create(difficulty?: string) {
@@ -800,7 +800,7 @@ describe('difficulty levels and list-mode candidates', () => {
       method: 'POST', url: `${auth.base}/rounds`, headers: auth.headers,
     })).json();
     expect(round.rules).toMatchObject({ selectionMode: 'list', attemptsPerRound: 3 });
-    const storedRound = await db.streetRound.findUniqueOrThrow({ where: { id: round.id } });
+    const storedRound = await db.soloRound.findUniqueOrThrow({ where: { id: round.id } });
     const storedCandidates = storedRound.candidatesJson as Array<{ id: string; lat: number; lon: number }>;
     const sortedByDist = [...storedCandidates].sort(
       (a, b) => haversineKm(a, { lat: 50, lon: 10 }) - haversineKm(b, { lat: 50, lon: 10 }),
@@ -825,7 +825,7 @@ describe('difficulty levels and list-mode candidates', () => {
       payload: { candidateId: unsubmitted.id },
     });
     expect(selRes.statusCode).toBe(204);
-    await db.streetRound.update({ where: { id: round.id }, data: { endsAt: new Date(Date.now() - 1000) } });
+    await db.soloRound.update({ where: { id: round.id }, data: { endsAt: new Date(Date.now() - 1000) } });
     const session = (await app.inject({ url: auth.base, headers: auth.headers })).json();
     expect(session.activeRound).toBeNull();
     const expectedGuess = { lat: closer.lat, lon: closer.lon };
@@ -935,7 +935,7 @@ describe('automatic location replacement on weather failure', () => {
   const app = Fastify();
   const ids: string[] = [];
   const provider = vi.fn(async (used: number[]) => ({
-    panoId: `weather-pano-${used.length}`,
+    locationId: `weather-loc-${used.length}`,
     targetIndex: used.length,
     lat: 50,
     lon: 10,
@@ -949,13 +949,13 @@ describe('automatic location replacement on weather failure', () => {
     registerSingleplayerRoutes(app, {
       db,
       provider,
-      locate: async (panoId) => ({ lat: panoId === 'weather-pano-0' ? 50.001 : 50.002, lon: 10 }),
+      locate: async (locationId) => ({ lat: locationId === 'weather-loc-0' ? 50.001 : 50.002, lon: 10 }),
       intelligence,
     });
   });
   afterAll(async () => {
     await app.close();
-    await db.streetGame.deleteMany({ where: { id: { in: ids } } });
+    await db.soloGame.deleteMany({ where: { id: { in: ids } } });
     await db.$disconnect();
   });
   async function create() {
@@ -969,7 +969,7 @@ describe('automatic location replacement on weather failure', () => {
       id: auth.id as string,
     };
   }
-  it('validates and displays weather for the resolved panorama coordinates', async () => {
+  it('validates and displays weather for the resolved location coordinates', async () => {
     const auth = await create();
     intelligence.mockImplementation(async (lat) =>
       lat === 50.002
@@ -981,13 +981,13 @@ describe('automatic location replacement on weather failure', () => {
         await app.inject({ method: 'POST', url: `${auth.base}/rounds`, headers: auth.headers })
       ).json();
       expect(round.scene).toMatchObject({ biome: expect.any(String) });
-      expect(await db.streetRound.count({ where: { panoId: 'weather-pano-0' } })).toBe(0);
-      expect(await db.streetRound.count({ where: { panoId: 'weather-pano-1' } })).toBe(1);
+      expect(await db.soloRound.count({ where: { locationId: 'weather-loc-0' } })).toBe(0);
+      expect(await db.soloRound.count({ where: { locationId: 'weather-loc-1' } })).toBe(1);
       const clues = await app.inject({ url: `${auth.base}/rounds/${round.id}/intelligence`, headers: auth.headers });
       expect(clues.json().weather).toMatchObject({ temperatureC: 18 });
       expect(intelligence).toHaveBeenCalledWith(50.001, 10, { includeEnvironment: false });
       expect(intelligence).toHaveBeenCalledWith(50.002, 10, { includeEnvironment: false });
-      await pendingStreetPrefetch(auth.id, 2);
+      await pendingSoloPrefetch(auth.id, 2);
     } finally {
       intelligence.mockImplementation(async () => ({
         ...validIntelligence(),
@@ -1004,7 +1004,7 @@ describe('automatic location replacement on weather failure', () => {
     });
     expect(failed.statusCode).toBe(503);
     expect(failed.json().error.code).toBe('WEATHER_UNAVAILABLE');
-    expect(await db.streetRound.count({ where: { gameId: auth.id } })).toBe(0);
+    expect(await db.soloRound.count({ where: { gameId: auth.id } })).toBe(0);
     // Recoverable: once weather is available, a normal retry succeeds.
     intelligence.mockResolvedValueOnce(validIntelligence());
     const retried = await app.inject({
@@ -1021,7 +1021,7 @@ describe('next-round prefetch', () => {
   const app = Fastify();
   const ids: string[] = [];
   const provider = vi.fn(async (used: number[]) => ({
-    panoId: `prefetch-pano-${used.length}`,
+    locationId: `prefetch-loc-${used.length}`,
     targetIndex: used.length,
     lat: 50,
     lon: 10,
@@ -1036,13 +1036,13 @@ describe('next-round prefetch', () => {
     registerSingleplayerRoutes(app, {
       db,
       provider,
-      locate: async (panoId) => panoId === 'stale-pano' ? { lat: 12, lon: 34 } : { lat: 50, lon: 10 },
+      locate: async (locationId) => locationId === 'stale-loc' ? { lat: 12, lon: 34 } : { lat: 50, lon: 10 },
       intelligence,
     });
   });
   afterAll(async () => {
     await app.close();
-    await db.streetGame.deleteMany({ where: { id: { in: ids } } });
+    await db.soloGame.deleteMany({ where: { id: { in: ids } } });
     await db.$disconnect();
   });
   async function create() {
@@ -1061,14 +1061,14 @@ describe('next-round prefetch', () => {
     const round = (
       await app.inject({ method: 'POST', url: `${auth.base}/rounds`, headers: auth.headers })
     ).json();
-    await pendingStreetPrefetch(auth.id, 2);
+    await pendingSoloPrefetch(auth.id, 2);
     // Seed a prepared record directly so we can verify round 2 consumes it without re-fetching.
-    await db.streetGame.update({
+    await db.soloGame.update({
       where: { id: auth.id },
       data: {
         nextRoundNumber: 2,
         nextTargetIndex: 99,
-        nextPanoId: 'prefetched-pano',
+        nextLocationId: 'prefetched-loc',
         nextTargetLat: 12,
         nextTargetLon: 34,
         nextSceneJson: round.scene,
@@ -1090,36 +1090,36 @@ describe('next-round prefetch', () => {
     const elapsedMs = performance.now() - startedAt;
     expect(next.scene).toMatchObject({ biome: expect.any(String) });
     expect(
-      (await db.streetRound.findUniqueOrThrow({ where: { id: next.id } })).panoId,
-    ).toBe('prefetched-pano');
+      (await db.soloRound.findUniqueOrThrow({ where: { id: next.id } })).locationId,
+    ).toBe('prefetched-loc');
     expect(elapsedMs).toBeLessThan(2000);
-    await pendingStreetPrefetch(auth.id, 3);
-    const game = await db.streetGame.findUniqueOrThrow({ where: { id: auth.id } });
-    expect(game.nextPanoId).not.toBe('prefetched-pano');
+    await pendingSoloPrefetch(auth.id, 3);
+    const game = await db.soloGame.findUniqueOrThrow({ where: { id: auth.id } });
+    expect(game.nextLocationId).not.toBe('prefetched-loc');
   });
   it('replaces a prefetched target whose weather expired before the round started', async () => {
     const auth = await create();
-    await db.streetGame.update({
+    await db.soloGame.update({
       where: { id: auth.id },
-      data: { nextTargetIndex: 5, nextPanoId: 'stale-pano', nextTargetLat: 50, nextTargetLon: 10 },
+      data: { nextTargetIndex: 5, nextLocationId: 'stale-loc', nextTargetLat: 50, nextTargetLon: 10 },
     });
     const response = await app.inject({ method: 'POST', url: `${auth.base}/rounds`, headers: auth.headers });
     expect(response.statusCode).toBe(200);
     expect(
-      (await db.streetRound.findUniqueOrThrow({ where: { id: response.json().id } })).panoId,
-    ).toBe('prefetch-pano-1');
+      (await db.soloRound.findUniqueOrThrow({ where: { id: response.json().id } })).locationId,
+    ).toBe('prefetch-loc-1');
     expect(provider).toHaveBeenCalledWith([5]);
     expect(intelligence).toHaveBeenCalledWith(12, 34, { includeEnvironment: false });
     expect(intelligence).toHaveBeenCalledWith(50, 10, { includeEnvironment: false });
-    await pendingStreetPrefetch(auth.id, 2);
+    await pendingSoloPrefetch(auth.id, 2);
   });
   it('populates a prefetch in the background as soon as a round starts', async () => {
     const auth = await create();
     await app.inject({ method: 'POST', url: `${auth.base}/rounds`, headers: auth.headers });
-    await pendingStreetPrefetch(auth.id, 2);
-    const game = await db.streetGame.findUniqueOrThrow({ where: { id: auth.id } });
+    await pendingSoloPrefetch(auth.id, 2);
+    const game = await db.soloGame.findUniqueOrThrow({ where: { id: auth.id } });
     expect(game.nextRoundNumber).toBe(2);
-    expect(game.nextPanoId).not.toBeNull();
+    expect(game.nextLocationId).not.toBeNull();
     expect(game.nextTargetIndex).not.toBeNull();
     expect(game.nextWeatherValidUntil).toBeInstanceOf(Date);
     expect(game.nextSceneJson).not.toBeNull();
@@ -1137,9 +1137,9 @@ describe('next-round prefetch', () => {
         payload: { lat: 50, lon: 10, final: true },
       });
     }
-    await pendingStreetPrefetch(auth.id, 7);
-    const game = await db.streetGame.findUniqueOrThrow({ where: { id: auth.id } });
-    expect(game.nextPanoId).not.toBeNull();
+    await pendingSoloPrefetch(auth.id, 7);
+    const game = await db.soloGame.findUniqueOrThrow({ where: { id: auth.id } });
+    expect(game.nextLocationId).not.toBeNull();
     expect(game.nextRoundNumber).toBe(7);
   });
   it('makes the next round playable well under 2 seconds even with 2.3s upstream forecasts', async () => {
@@ -1199,7 +1199,7 @@ describe('next-round prefetch', () => {
       db,
       provider: async () => {
         const idx = nextIdx++;
-        return { panoId: `slow-pano-${idx}`, targetIndex: idx, lat: 40 + idx, lon: 10 + idx };
+        return { locationId: `slow-loc-${idx}`, targetIndex: idx, lat: 40 + idx, lon: 10 + idx };
       },
       intelligence: slowIntelligence,
     });
@@ -1215,7 +1215,7 @@ describe('next-round prefetch', () => {
         await slowApp.inject({ method: 'POST', url: `${base}/rounds`, headers })
       ).json();
       // Round 2 prepares in the background while the player plays Round 1.
-      await pendingStreetPrefetch(created.id, 2);
+      await pendingSoloPrefetch(created.id, 2);
 
       await slowApp.inject({
         method: 'POST',
@@ -1244,7 +1244,7 @@ describe('next-round prefetch', () => {
       expect(elapsedMs).toBeLessThan(500);
       // Wait for Round 3 background prefetch to settle before closing.
       expect(slowFetch.mock.calls.length).toBeGreaterThanOrEqual(fetchesBeforeNext);
-      await pendingStreetPrefetch(created.id, 3);
+      await pendingSoloPrefetch(created.id, 3);
     } finally {
       await slowApp.close();
     }
@@ -1263,7 +1263,7 @@ describe('next-round prefetch', () => {
       provider: async (used) => {
         while (used.includes(counter)) counter += 1;
         const idx = counter++;
-        return { panoId: `budget-pano-${idx}`, targetIndex: idx, lat: 10 + idx, lon: 20 + idx };
+        return { locationId: `budget-loc-${idx}`, targetIndex: idx, lat: 10 + idx, lon: 20 + idx };
       },
       intelligence: async (lat, lon) => {
         fetchedCoords.push(`${lat},${lon}`);
@@ -1283,7 +1283,7 @@ describe('next-round prefetch', () => {
       const base1 = `/api/singleplayer/games/${g1.id}`;
       const headers1 = { 'x-player-token': g1.playerToken };
       const r1 = (await budgetApp.inject({ method: 'POST', url: `${base1}/rounds`, headers: headers1 })).json();
-      await pendingStreetPrefetch(g1.id, 2);
+      await pendingSoloPrefetch(g1.id, 2);
       await budgetApp.inject({
         method: 'POST', url: `${base1}/rounds/${r1.id}/guess`, headers: headers1,
         payload: { lat: 10, lon: 20, final: true },
@@ -1302,7 +1302,7 @@ describe('next-round prefetch', () => {
       const r3Res = await r3Promise;
       expect(r3Res.statusCode).toBe(200);
       // Only Round 4's subsequent prefetch (at most +1), no duplicate lookup for Round 3.
-      await pendingStreetPrefetch(g1.id, 4);
+      await pendingSoloPrefetch(g1.id, 4);
       expect(new Set(fetchedCoords.slice(coordsBeforeJoin)).size).toBeLessThanOrEqual(1);
 
       // 2) Failed prefetch (3 distinct locations) + Next round must NOT fetch 3 more (max 3 total, not 6).
@@ -1312,20 +1312,20 @@ describe('next-round prefetch', () => {
       const headers2 = { 'x-player-token': g2.playerToken };
       fetchedCoords.length = 0;
       const roundOne = (await budgetApp.inject({ method: 'POST', url: `${base2}/rounds`, headers: headers2 })).json();
-      await pendingStreetPrefetch(g2.id, 2);
+      await pendingSoloPrefetch(g2.id, 2);
       await budgetApp.inject({
         method: 'POST', url: `${base2}/rounds/${roundOne.id}/guess`, headers: headers2,
         payload: { lat: 10, lon: 20, final: true },
       });
       // Drain the background prefetch kicked off by finalizeRound before resetting DB state.
-      await pendingStreetPrefetch(g2.id, 2);
+      await pendingSoloPrefetch(g2.id, 2);
       // Force Round 2 to prepare from scratch while weather is failing everywhere.
-      await db.streetGame.update({
+      await db.soloGame.update({
         where: { id: g2.id },
         data: {
           nextRoundNumber: null,
           nextTargetIndex: null,
-          nextPanoId: null,
+          nextLocationId: null,
           nextTargetLat: null,
           nextTargetLon: null,
           nextSceneJson: Prisma.DbNull,
@@ -1337,15 +1337,15 @@ describe('next-round prefetch', () => {
       fetchedCoords.length = 0;
       failWeather = true;
       // Trigger background prefetch (as finalizeRound/startRound does), let it exhaust 3 locations.
-      const { prefetchNextStreetRound } = await import('../../src/modules/singleplayer/prefetch.js');
-      await prefetchNextStreetRound(
+      const { prefetchNextSoloRound } = await import('../../src/modules/singleplayer/prefetch.js');
+      await prefetchNextSoloRound(
         g2.id,
         2,
         db,
         async (used) => {
           while (used.includes(counter)) counter += 1;
           const idx = counter++;
-          return { panoId: `budget-pano-${idx}`, targetIndex: idx, lat: 10 + idx, lon: 20 + idx };
+          return { locationId: `budget-loc-${idx}`, targetIndex: idx, lat: 10 + idx, lon: 20 + idx };
         },
         async (lat, lon) => {
           fetchedCoords.push(`${lat},${lon}`);
@@ -1364,7 +1364,7 @@ describe('next-round prefetch', () => {
       failWeather = false;
       const recovered = await budgetApp.inject({ method: 'POST', url: `${base2}/rounds`, headers: headers2 });
       expect(recovered.statusCode).toBe(200);
-      await pendingStreetPrefetch(g2.id, 3);
+      await pendingSoloPrefetch(g2.id, 3);
     } finally {
       await budgetApp.close();
     }
@@ -1381,7 +1381,7 @@ describe('durable result archive', () => {
     registerSingleplayerRoutes(app, {
       db,
       provider: async (used) => ({
-        panoId: `archive-pano-${used.length}`,
+        locationId: `archive-loc-${used.length}`,
         targetIndex: used.length,
         lat: 50,
         lon: 10,
@@ -1393,7 +1393,7 @@ describe('durable result archive', () => {
   afterAll(async () => {
     await app.close();
     await db.gameResult.deleteMany({ where: { sessionId: { in: ids } } });
-    await db.streetGame.deleteMany({ where: { id: { in: ids } } });
+    await db.soloGame.deleteMany({ where: { id: { in: ids } } });
     await db.user.deleteMany({ where: { id: { in: userIds } } });
     await db.$disconnect();
   });
@@ -1561,9 +1561,9 @@ describe('durable result archive', () => {
       headers: auth.headers,
       payload: { lat: 48, lon: 11, final: true },
     });
-    // Simulate the 24h session-expiry cleanup, which cascades StreetRound.
-    await db.streetGame.delete({ where: { id: auth.id } });
-    expect(await db.streetRound.count({ where: { id: round.id } })).toBe(0);
+    // Simulate the 24h session-expiry cleanup, which cascades SoloRound.
+    await db.soloGame.delete({ where: { id: auth.id } });
+    expect(await db.soloRound.count({ where: { id: round.id } })).toBe(0);
     expect(await db.gameResult.findUnique({ where: { id: `solo:${round.id}` } })).toMatchObject({
       userId: account.user.id,
       sessionId: auth.id,
@@ -1574,11 +1574,11 @@ describe('durable result archive', () => {
   });
   it('preserves placeName on pre-diorama legacy results (index 2 Rome) instead of showing Berlin', async () => {
     const auth = await createGame('medium');
-    await db.streetRound.create({
+    await db.soloRound.create({
       data: {
         gameId: auth.id,
         number: 1,
-        panoId: 'legacy-rome-pano',
+        locationId: 'legacy-rome-loc',
         targetIndex: 2, // Pre-diorama index 2 = Rome; current index 2 = Berlin
         targetLat: 41.8902,
         targetLon: 12.4923,

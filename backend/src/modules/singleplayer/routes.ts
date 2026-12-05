@@ -191,7 +191,7 @@ export function registerSingleplayerRoutes(
       reply.header('Cache-Control', 'no-store');
       // Finalizes ("Ends") the session: the player explicitly chose to stop
       // rather than let it expire naturally. A hard delete cascades
-      // StreetRound (see schema) but never touches GameResult (R18).
+      // SoloRound (see schema) but never touches GameResult (R18).
       await service.deleteGame(request.params.gameId, playerToken(request));
       reply.code(204);
     },

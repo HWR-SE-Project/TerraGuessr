@@ -16,7 +16,7 @@ describe('singleplayer round concurrency guards', () => {
       id: 'round-1',
       gameId: 'game-1',
       number: 1,
-      panoId: 'loc:0',
+      locationId: 'loc:0',
       targetIndex: 0,
       targetLat: 51.5074,
       targetLon: -0.1278,
@@ -38,7 +38,7 @@ describe('singleplayer round concurrency guards', () => {
     };
     const updateMany = vi.fn().mockResolvedValue({ count: 0 });
     const db = {
-      streetGame: {
+      soloGame: {
         findUnique: vi.fn().mockResolvedValue({
           id: 'game-1',
           playerTokenHash: PLAYER_HASH,
@@ -50,11 +50,11 @@ describe('singleplayer round concurrency guards', () => {
           rounds: [round],
         }),
       },
-      streetRound: { updateMany },
+      soloRound: { updateMany },
     } as unknown as PrismaClient;
 
     const provider = vi.fn().mockResolvedValue({
-      panoId: 'loc:1',
+      locationId: 'loc:1',
       targetIndex: 1,
       lat: 48.8566,
       lon: 2.3522,
@@ -95,7 +95,7 @@ describe('singleplayer round concurrency guards', () => {
         where: {
           id: 'round-1',
           score: null,
-          panoId: 'loc:0',
+          locationId: 'loc:0',
           additionalDataUnlockedAt: null,
           attempts: { none: {} },
         },
@@ -108,7 +108,7 @@ describe('singleplayer round concurrency guards', () => {
       id: 'round-1',
       gameId: 'game-1',
       number: 1,
-      panoId: 'loc:0',
+      locationId: 'loc:0',
       targetIndex: 0,
       targetLat: 51.5074,
       targetLon: -0.1278,
@@ -132,17 +132,17 @@ describe('singleplayer round concurrency guards', () => {
     const createAttempt = vi.fn();
     const tx = {
       $queryRaw: queryRaw,
-      streetRound: {
+      soloRound: {
         // Concurrent hard-mode unlock shortened endsAt into the past!
         findUniqueOrThrow: vi.fn().mockResolvedValue({
           ...initialRound,
           endsAt: PAST,
         }),
       },
-      streetRoundAttempt: { create: createAttempt },
+      soloRoundAttempt: { create: createAttempt },
     };
     const db = {
-      streetGame: {
+      soloGame: {
         findUnique: vi.fn().mockResolvedValue({
           id: 'game-1',
           playerTokenHash: PLAYER_HASH,
@@ -186,7 +186,7 @@ describe('singleplayer round concurrency guards', () => {
       id: 'round-1',
       gameId: 'game-1',
       number: 1,
-      panoId: 'loc:0',
+      locationId: 'loc:0',
       targetIndex: 0,
       targetLat: 51.5074,
       targetLon: -0.1278,
@@ -216,13 +216,13 @@ describe('singleplayer round concurrency guards', () => {
     });
     const tx = {
       $queryRaw: queryRaw,
-      streetRound: {
+      soloRound: {
         findUniqueOrThrow: vi.fn().mockResolvedValue(baseRound),
         update: updateRound,
       },
     };
     const db = {
-      streetGame: {
+      soloGame: {
         findUnique: vi.fn().mockResolvedValue({
           id: 'game-1',
           playerTokenHash: PLAYER_HASH,
@@ -265,7 +265,7 @@ describe('multiplayer guess submission transactional locking', () => {
       id: 'round-1',
       lobbyId: 'lobby-1',
       number: 1,
-      panoId: 'loc:0',
+      locationId: 'loc:0',
       targetIndex: 0,
       targetLat: 51.5074,
       targetLon: -0.1278,
@@ -387,7 +387,7 @@ describe('multiplayer guess submission transactional locking', () => {
       id: 'round-1',
       lobbyId: 'lobby-1',
       number: 1,
-      panoId: 'loc:0',
+      locationId: 'loc:0',
       targetIndex: 0,
       targetLat: 51.5074,
       targetLon: -0.1278,

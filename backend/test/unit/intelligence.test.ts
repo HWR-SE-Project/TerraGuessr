@@ -365,7 +365,7 @@ describe('intelligence HTTP privacy and ownership (database double)', () => {
       id: 'round',
       gameId: 'game',
       score: null as number | null,
-      panoId: 'starting-pano',
+      locationId: 'starting-location',
       additionalDataUnlockedAt: null as Date | null,
       additionalDataPointsSpent: 0,
     };
@@ -377,8 +377,8 @@ describe('intelligence HTTP privacy and ownership (database double)', () => {
       rounds: [round],
     };
     const db = {
-      streetGame: { findUnique: vi.fn(async () => game) },
-      streetRound: { findUnique: vi.fn(async () => round) },
+      soloGame: { findUnique: vi.fn(async () => game) },
+      soloRound: { findUnique: vi.fn(async () => round) },
     };
     const locate = vi.fn(async () => ({ lat: 50.123, lon: 10.456 }));
     const intelligence = vi.fn(async () => ({
@@ -435,7 +435,7 @@ describe('intelligence HTTP privacy and ownership (database double)', () => {
     }
   });
 
-  it('uses the server panorama and strips unexpected fields at every level', async () => {
+  it('uses the server location and strips unexpected fields at every level', async () => {
     const f = await fixture();
     try {
       const res = await f.app.inject({
@@ -445,7 +445,7 @@ describe('intelligence HTTP privacy and ownership (database double)', () => {
       expect(res.statusCode).toBe(200);
       expect(res.headers['cache-control']).toBe('private, no-store');
       expect(res.json()).toEqual(sample());
-      expect(f.locate).toHaveBeenCalledWith('starting-pano');
+      expect(f.locate).toHaveBeenCalledWith('starting-location');
       expect(f.intelligence).toHaveBeenCalledWith(50.123, 10.456);
     } finally {
       await f.app.close();
@@ -544,7 +544,7 @@ describe('intelligence HTTP privacy and ownership (database double)', () => {
   it('discards a response if the round changes during provider retrieval', async () => {
     const f = await fixture();
     f.intelligence.mockImplementationOnce(async () => {
-      f.round.panoId = 'replacement';
+      f.round.locationId = 'replacement';
       return {
         ...sample(),
         latitude: 1,

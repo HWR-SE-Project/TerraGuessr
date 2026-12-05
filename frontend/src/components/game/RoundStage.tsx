@@ -1,6 +1,6 @@
 import { lazy, Suspense, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { GeographicIntelligence as Intelligence, GuessInput, StreetRound } from '../../lib/contracts'
+import type { GeographicIntelligence as Intelligence, GuessInput, SoloRound } from '../../lib/contracts'
 import { DioramaLoading } from '../../scene/diorama/DioramaFallback'
 import { preloadBiomeDiorama } from '../../scene/diorama/preload'
 import { GeographicIntelligence } from './GeographicIntelligence'
@@ -12,7 +12,7 @@ const BiomeDiorama = lazy(() =>
   preloadBiomeDiorama().then((module) => ({ default: module.BiomeDiorama })),
 )
 
-type RoundView = Omit<StreetRound, 'startedAt'>
+type RoundView = Omit<SoloRound, 'startedAt'>
 
 interface RoundHud {
   score: number

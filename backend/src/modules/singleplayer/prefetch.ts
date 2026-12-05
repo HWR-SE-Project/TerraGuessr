@@ -1,9 +1,9 @@
 import { Prisma } from '@prisma/client';
 import type { PrismaClient } from '@prisma/client';
-import type { PanoramaProvider, PanoramaTarget } from './provider.js';
-import type { IntelligenceLookup, PanoramaLocator } from './locationSelection.js';
+import type { LocationProvider, LocationTarget } from './provider.js';
+import type { IntelligenceLookup, LocationLocator } from './locationSelection.js';
 import { nextExclusions, selectRoundWithWeather } from './locationSelection.js';
-import { PanoramaError } from './providerErrors.js';
+import { LocationError } from './providerErrors.js';
 
 /**
  * In-flight singleplayer round preparations keyed by `<gameId>:<roundNumber>`.
@@ -18,7 +18,7 @@ function prepKey(gameId: string, roundNumber: number): string {
 }
 
 /** Return the in-flight preparation promise for `(gameId, roundNumber)`, if any. */
-export function pendingStreetPrefetch(
+export function pendingSoloPrefetch(
   gameId: string,
   roundNumber: number,
 ): Promise<void> | undefined {
@@ -31,13 +31,13 @@ export function pendingStreetPrefetch(
  * finalization if weather expired), stores target + scene + expiry + attempted
  * indices, and caps distinct locations fetched at 3 across prefetch and start.
  */
-export function prefetchNextStreetRound(
+export function prefetchNextSoloRound(
   gameId: string,
   roundNumber: number,
-  db: Pick<PrismaClient, 'streetGame'>,
-  provider: PanoramaProvider,
+  db: Pick<PrismaClient, 'soloGame'>,
+  provider: LocationProvider,
   intelligence: IntelligenceLookup,
-  locate?: PanoramaLocator,
+  locate?: LocationLocator,
 ): Promise<void> {
   const key = prepKey(gameId, roundNumber);
   const existing = inFlightPreparations.get(key);
@@ -45,7 +45,7 @@ export function prefetchNextStreetRound(
 
   const job = (async () => {
     try {
-      const game = await db.streetGame.findUnique({
+      const game = await db.soloGame.findUnique({
         where: { id: gameId },
         include: {
           rounds: { orderBy: { number: 'asc' }, select: { number: true, targetIndex: true } },
@@ -57,12 +57,12 @@ export function prefetchNextStreetRound(
 
       const sameRound =
         game.nextRoundNumber === roundNumber ||
-        (game.nextRoundNumber === null && game.nextPanoId !== null);
+        (game.nextRoundNumber === null && game.nextLocationId !== null);
 
       if (sameRound && game.nextExhausted) return;
       if (
         sameRound &&
-        game.nextPanoId !== null &&
+        game.nextLocationId !== null &&
         game.nextSceneJson !== null &&
         game.nextWeatherValidUntil !== null &&
         game.nextWeatherValidUntil.getTime() > Date.now()
@@ -71,7 +71,7 @@ export function prefetchNextStreetRound(
       }
       if (
         sameRound &&
-        game.nextPanoId !== null &&
+        game.nextLocationId !== null &&
         game.nextWeatherValidUntil === null
       ) {
         // Preserve a pre-seeded/legacy target so startRound validates/consumes it.
@@ -80,14 +80,14 @@ export function prefetchNextStreetRound(
 
       const used = game.rounds.map((r) => r.targetIndex);
       const alreadyAttempted = sameRound ? game.nextAttemptedIndices : [];
-      const expiredTarget: PanoramaTarget | undefined =
+      const expiredTarget: LocationTarget | undefined =
         sameRound &&
-        game.nextPanoId !== null &&
+        game.nextLocationId !== null &&
         game.nextTargetIndex !== null &&
         game.nextTargetLat !== null &&
         game.nextTargetLon !== null
           ? {
-              panoId: game.nextPanoId,
+              locationId: game.nextLocationId,
               targetIndex: game.nextTargetIndex,
               lat: game.nextTargetLat,
               lon: game.nextTargetLon,
@@ -101,7 +101,7 @@ export function prefetchNextStreetRound(
           intelligence,
           { locate, prefetched: expiredTarget, alreadyAttempted },
         );
-        await db.streetGame.updateMany({
+        await db.soloGame.updateMany({
           where: {
             id: gameId,
             OR: [
@@ -112,7 +112,7 @@ export function prefetchNextStreetRound(
           data: {
             nextRoundNumber: roundNumber,
             nextTargetIndex: prepared.target.targetIndex,
-            nextPanoId: prepared.target.panoId,
+            nextLocationId: prepared.target.locationId,
             nextTargetLat: prepared.target.lat,
             nextTargetLon: prepared.target.lon,
             nextSceneJson: prepared.scene as unknown as Prisma.InputJsonValue,
@@ -122,8 +122,8 @@ export function prefetchNextStreetRound(
           },
         });
       } catch (error) {
-        if (error instanceof PanoramaError && error.code === 'WEATHER_UNAVAILABLE') {
-          await db.streetGame.updateMany({
+        if (error instanceof LocationError && error.code === 'WEATHER_UNAVAILABLE') {
+          await db.soloGame.updateMany({
             where: {
               id: gameId,
               OR: [
@@ -134,7 +134,7 @@ export function prefetchNextStreetRound(
             data: {
               nextRoundNumber: roundNumber,
               nextTargetIndex: null,
-              nextPanoId: null,
+              nextLocationId: null,
               nextTargetLat: null,
               nextTargetLon: null,
               nextSceneJson: Prisma.DbNull,

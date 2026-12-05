@@ -482,7 +482,7 @@ export function registerAuthRoutes(
       throw new AuthError(401, 'Current password is incorrect');
     }
     // Cascades identity, sessions, preferences, tokens, and archived GameResult
-    // statistics. Active StreetGame/LobbyMember rows detach via SetNull until expiry.
+    // statistics. Active SoloGame/LobbyMember rows detach via SetNull until expiry.
     await db.user.delete({ where: { id: user.id } });
     clearSessionCookie(reply, config.sessionCookieSecure);
     reply.code(204);

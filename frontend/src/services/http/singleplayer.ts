@@ -5,11 +5,11 @@ import type {
   Difficulty,
   GeographicIntelligence,
   GuessInput,
-  StreetCredentials,
-  StreetGameStartResponse,
-  StreetGuessResponse,
-  StreetRound,
-  StreetSession,
+  SoloCredentials,
+  SoloGameStartResponse,
+  SoloGuessResponse,
+  SoloRound,
+  SoloSession,
 } from '../../lib/contracts'
 import { apiFetch } from './client'
 
@@ -24,8 +24,8 @@ export const singleplayerHttp = {
     return apiFetch<void>('/singleplayer/warm', { method: 'POST' })
   },
 
-  create(difficulty: Difficulty = 'medium', roundsTotal?: number | null): Promise<StreetGameStartResponse> {
-    return apiFetch<StreetGameStartResponse>('/singleplayer/games', {
+  create(difficulty: Difficulty = 'medium', roundsTotal?: number | null): Promise<SoloGameStartResponse> {
+    return apiFetch<SoloGameStartResponse>('/singleplayer/games', {
       method: 'POST',
       body:
         roundsTotal === undefined
@@ -34,21 +34,21 @@ export const singleplayerHttp = {
     })
   },
 
-  session(credentials: StreetCredentials): Promise<StreetSession> {
-    return apiFetch<StreetSession>(path(credentials.id), {
+  session(credentials: SoloCredentials): Promise<SoloSession> {
+    return apiFetch<SoloSession>(path(credentials.id), {
       playerToken: credentials.playerToken,
     })
   },
 
-  next(credentials: StreetCredentials): Promise<StreetRound> {
-    return apiFetch<StreetRound>(`${path(credentials.id)}/rounds`, {
+  next(credentials: SoloCredentials): Promise<SoloRound> {
+    return apiFetch<SoloRound>(`${path(credentials.id)}/rounds`, {
       method: 'POST',
       playerToken: credentials.playerToken,
     })
   },
 
   intelligence(
-    credentials: StreetCredentials,
+    credentials: SoloCredentials,
     roundId: string,
     signal?: AbortSignal,
   ): Promise<GeographicIntelligence> {
@@ -58,7 +58,7 @@ export const singleplayerHttp = {
     )
   },
 
-  selection(credentials: StreetCredentials, roundId: string, choice: GuessInput): Promise<void> {
+  selection(credentials: SoloCredentials, roundId: string, choice: GuessInput): Promise<void> {
     return apiFetch<void>(`${path(credentials.id)}/rounds/${encodeURIComponent(roundId)}/selection`, {
       method: 'PUT',
       body: choice,
@@ -66,27 +66,27 @@ export const singleplayerHttp = {
     })
   },
 
-  unlock(credentials: StreetCredentials, roundId: string): Promise<StreetRound> {
-    return apiFetch<StreetRound>(`${path(credentials.id)}/rounds/${encodeURIComponent(roundId)}/unlock`, {
+  unlock(credentials: SoloCredentials, roundId: string): Promise<SoloRound> {
+    return apiFetch<SoloRound>(`${path(credentials.id)}/rounds/${encodeURIComponent(roundId)}/unlock`, {
       method: 'POST',
       playerToken: credentials.playerToken,
     })
   },
 
-  retry(credentials: StreetCredentials, roundId: string): Promise<StreetRound> {
-    return apiFetch<StreetRound>(`${path(credentials.id)}/rounds/${encodeURIComponent(roundId)}/retry`, {
+  retry(credentials: SoloCredentials, roundId: string): Promise<SoloRound> {
+    return apiFetch<SoloRound>(`${path(credentials.id)}/rounds/${encodeURIComponent(roundId)}/retry`, {
       method: 'POST',
       playerToken: credentials.playerToken,
     })
   },
 
   guess(
-    credentials: StreetCredentials,
+    credentials: SoloCredentials,
     roundId: string,
     guess: GuessInput,
     final = false,
-  ): Promise<StreetGuessResponse> {
-    return apiFetch<StreetGuessResponse>(`${path(credentials.id)}/rounds/${encodeURIComponent(roundId)}/guess`, {
+  ): Promise<SoloGuessResponse> {
+    return apiFetch<SoloGuessResponse>(`${path(credentials.id)}/rounds/${encodeURIComponent(roundId)}/guess`, {
       method: 'POST',
       body: { ...guess, final },
       playerToken: credentials.playerToken,
@@ -94,16 +94,16 @@ export const singleplayerHttp = {
   },
 
   finish(
-    credentials: StreetCredentials,
+    credentials: SoloCredentials,
     roundId: string,
-  ): Promise<StreetGuessResponse> {
-    return apiFetch<StreetGuessResponse>(`${path(credentials.id)}/rounds/${encodeURIComponent(roundId)}/finish`, {
+  ): Promise<SoloGuessResponse> {
+    return apiFetch<SoloGuessResponse>(`${path(credentials.id)}/rounds/${encodeURIComponent(roundId)}/finish`, {
       method: 'POST',
       playerToken: credentials.playerToken,
     })
   },
 
-  end(credentials: StreetCredentials): Promise<void> {
+  end(credentials: SoloCredentials): Promise<void> {
     return apiFetch<void>(path(credentials.id), {
       method: 'DELETE',
       playerToken: credentials.playerToken,

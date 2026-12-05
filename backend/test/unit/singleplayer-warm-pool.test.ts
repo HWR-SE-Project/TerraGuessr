@@ -7,11 +7,11 @@ import { createSingleplayerService } from '../../src/modules/singleplayer/servic
 import { registerSingleplayerRoutes } from '../../src/modules/singleplayer/routes.js';
 import { registerErrorHandler } from '../../src/plugins/errorHandler.js';
 import type { GeographicIntelligence } from '../../src/modules/intelligence/contract.js';
-import type { PanoramaTarget } from '../../src/modules/singleplayer/provider.js';
+import type { LocationTarget } from '../../src/modules/singleplayer/provider.js';
 
-function makeTarget(index: number): PanoramaTarget {
+function makeTarget(index: number): LocationTarget {
   return {
-    panoId: `loc:${index}`,
+    locationId: `loc:${index}`,
     targetIndex: index,
     lat: 50 + index * 0.1,
     lon: 10 + index * 0.1,
@@ -187,7 +187,7 @@ describe('singleplayer single-hop startFirstRound & warm endpoint', () => {
       id: 'round-1',
       gameId: 'game-warm-1',
       number: 1,
-      panoId: 'loc:0',
+      locationId: 'loc:0',
       targetIndex: 0,
       targetLat: 50,
       targetLon: 10,
@@ -215,12 +215,12 @@ describe('singleplayer single-hop startFirstRound & warm endpoint', () => {
       attempts: [],
     };
     const db = {
-      streetGame: {
+      soloGame: {
         create: vi.fn().mockResolvedValue({ id: 'game-warm-1' }),
         deleteMany: vi.fn(),
         findUnique: vi.fn().mockResolvedValue(null), // background Round 2 prefetch no-op
       },
-      streetRound: {
+      soloRound: {
         create: vi.fn().mockResolvedValue(createdRound),
       },
     } as unknown as PrismaClient;
@@ -245,15 +245,15 @@ describe('singleplayer single-hop startFirstRound & warm endpoint', () => {
     expect(created.session?.results).toEqual([]);
     // No synchronous weather call needed during createGame because pool was warm.
     expect(intelligence.mock.calls.length).toBeGreaterThanOrEqual(callsAfterWarm);
-    expect(db.streetGame.deleteMany).not.toHaveBeenCalled();
+    expect(db.soloGame.deleteMany).not.toHaveBeenCalled();
   });
 
-  it('cleans up the newly created StreetGame row if startFirstRound weather lookup fails', async () => {
+  it('cleans up the newly created SoloGame row if startFirstRound weather lookup fails', async () => {
     const provider = vi.fn(async (used: number[]) => makeTarget(used.length));
     const intelligence = vi.fn(async () => ({ ...validWeather(), weather: null }));
     const deleteMany = vi.fn().mockResolvedValue({ count: 1 });
     const db = {
-      streetGame: {
+      soloGame: {
         create: vi.fn().mockResolvedValue({ id: 'game-fail-1' }),
         deleteMany,
       },

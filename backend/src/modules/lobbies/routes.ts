@@ -46,10 +46,10 @@ import {
 } from './match.js';
 import { IntelligenceResponse } from '../intelligence/contract.js';
 import { optionalSessionUserId } from '../auth/session.js';
-import type { IntelligenceLookup, PanoramaLocator } from '../singleplayer/locationSelection.js';
+import type { IntelligenceLookup, LocationLocator } from '../singleplayer/locationSelection.js';
 import {
   catalogLocationProvider,
-  type PanoramaProvider,
+  type LocationProvider,
 } from '../singleplayer/provider.js';
 
 /** Read the lobby token header; missing/blank is a 404, never a 401. */
@@ -139,9 +139,9 @@ function respondWithEtag<T>(
 }
 
 export interface LobbyRouteOptions {
-  provider?: PanoramaProvider;
+  provider?: LocationProvider;
   intelligence?: IntelligenceLookup;
-  locate?: PanoramaLocator;
+  locate?: LocationLocator;
   /** Override the coarse per-IP polling ceiling (defaults to `RATE_LIMITS.pollIp`). */
   pollIpRateLimit?: { max: number; timeWindow: string | number };
 }

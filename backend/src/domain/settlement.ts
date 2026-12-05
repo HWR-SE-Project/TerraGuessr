@@ -25,10 +25,10 @@ export const SETTLEMENT_BATCH_SIZE = 200;
 
 export type SettlementClient = Pick<
   PrismaClient,
-  'streetRound' | 'lobby' | 'lobbyRoundResult' | '$transaction'
+  'soloRound' | 'lobby' | 'lobbyRoundResult' | '$transaction'
 >;
 
-export interface StreetSettlementScope {
+export interface SoloSettlementScope {
   userId?: string;
   expiredGamesOnly?: boolean;
 }
@@ -43,16 +43,16 @@ export interface LobbySettlementScope {
  * signed-in accounts. Guest sessions (`ownerUserId === null`) and rounds whose
  * deadline has not yet passed are untouched.
  */
-export async function settleTimedOutStreetRounds(
+export async function settleTimedOutSoloRounds(
   db: SettlementClient,
   now: Date = new Date(),
-  scope: StreetSettlementScope = {},
+  scope: SoloSettlementScope = {},
 ): Promise<number> {
   let settled = 0;
   let cursorId: string | undefined;
 
   while (true) {
-    const rounds = await db.streetRound.findMany({
+    const rounds = await db.soloRound.findMany({
       where: {
         score: null,
         endsAt: { lte: now },
@@ -88,7 +88,7 @@ export async function settleTimedOutStreetRounds(
       });
 
       const archived = await db.$transaction(async (tx) => {
-        const updated = await tx.streetRound.updateMany({
+        const updated = await tx.soloRound.updateMany({
           where: { id: round.id, score: null },
           data: {
             guessLat: guess?.lat ?? null,
@@ -322,7 +322,7 @@ export async function settleTimedOutResultsForUser(
   now: Date = new Date(),
 ): Promise<number> {
   const [solo, lobby] = await Promise.all([
-    settleTimedOutStreetRounds(db, now, { userId }),
+    settleTimedOutSoloRounds(db, now, { userId }),
     settleTimedOutLobbyRounds(db, now, { userId }),
   ]);
   return solo + lobby;

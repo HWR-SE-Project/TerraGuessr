@@ -35,7 +35,7 @@ describe('core weather measurements', () => {
     render(
       <GeographicIntelligence
         roundId="round"
-        roundKey="round-pano"
+        roundKey="round-location"
         load={load}
         access={{ mode: 'points', cost: 100, availableAt: null, unlocked: false, pointsSpent: 0 }}
         onUnlock={() => {}}
@@ -76,7 +76,7 @@ describe('core weather measurements', () => {
     const { rerender } = render(
       <GeographicIntelligence
         roundId="round"
-        roundKey="round-pano"
+        roundKey="round-location"
         load={load}
         access={{ mode: 'points', cost: 100, availableAt: null, unlocked: false, pointsSpent: 0 }}
         onUnlock={() => {}}
@@ -93,7 +93,7 @@ describe('core weather measurements', () => {
     rerender(
       <GeographicIntelligence
         roundId="round"
-        roundKey="round-pano"
+        roundKey="round-location"
         load={load}
         access={{ mode: 'points', cost: 100, availableAt: null, unlocked: true, pointsSpent: 100 }}
         onUnlock={() => {}}
@@ -118,7 +118,7 @@ describe('round weather freshness', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-11-20T14:00:00Z'))
     const load = vi.fn().mockResolvedValue(observation(modelTime))
-    render(<GeographicIntelligence roundId="round" roundKey="round-pano" load={load} />)
+    render(<GeographicIntelligence roundId="round" roundKey="round-location" load={load} />)
 
     expect(await screen.findByRole('status')).toHaveTextContent('Current weather unavailable')
     expect(screen.queryAllByText('12°C')).toHaveLength(0)
@@ -132,7 +132,7 @@ describe('round weather freshness', () => {
       .mockResolvedValueOnce(observation('2026-11-20T12:00:00Z'))
       .mockImplementationOnce(() => new Promise<Intelligence>((resolve) => { deliverRefresh = resolve }))
     await act(async () => {
-      render(<GeographicIntelligence roundId="round" roundKey="round-pano" load={load} />)
+      render(<GeographicIntelligence roundId="round" roundKey="round-location" load={load} />)
     })
     expect(screen.getAllByText('12°C').length).toBeGreaterThan(0)
 

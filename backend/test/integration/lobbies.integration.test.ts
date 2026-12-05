@@ -8,7 +8,7 @@ import {
   setupDatabase,
   teardownDatabase,
 } from './helpers/database.js';
-import type { PanoramaProvider } from '../../src/modules/singleplayer/provider.js';
+import type { LocationProvider } from '../../src/modules/singleplayer/provider.js';
 import type { IntelligenceLookup } from '../../src/modules/singleplayer/locationSelection.js';
 import { createUserSession } from '../../src/modules/auth/service.js';
 import { registerResultsRoutes } from '../../src/modules/results/routes.js';
@@ -26,12 +26,12 @@ const MATCH_TARGETS = [
   { lat: 47.3769, lon: 8.5417 },
 ] as const;
 
-const matchProvider: PanoramaProvider = async (used) => {
+const matchProvider: LocationProvider = async (used) => {
   const index = MATCH_TARGETS.findIndex((_, candidate) => !used.includes(candidate));
   if (index < 0) throw new Error('No test targets remain');
   const target = MATCH_TARGETS[index]!;
   return {
-    panoId: `test-pano-${index}`,
+    locationId: `test-loc-${index}`,
     targetIndex: index,
     lat: target.lat,
     lon: target.lon,
@@ -83,7 +83,7 @@ describe('lobby lifecycle (integration)', () => {
   let prisma: PrismaClient;
   let app: FastifyInstance;
   let expiredWeatherLatitude: number | undefined;
-  let panoramaLatitudeOffset = 0;
+  let locationLatitudeOffset = 0;
   const createdCodes: string[] = [];
   const userIds: string[] = [];
 
@@ -91,9 +91,9 @@ describe('lobby lifecycle (integration)', () => {
     prisma = await setupDatabase();
     app = buildTestApp(prisma, {
       provider: matchProvider,
-      locate: async (panoId) => {
-        const target = MATCH_TARGETS[Number(panoId.slice('test-pano-'.length))]!;
-        return { lat: target.lat + panoramaLatitudeOffset, lon: target.lon };
+      locate: async (locationId) => {
+        const target = MATCH_TARGETS[Number(locationId.slice('test-loc-'.length))]!;
+        return { lat: target.lat + locationLatitudeOffset, lon: target.lon };
       },
       intelligence: async (lat, lon) => {
         const data = await matchIntelligence(lat, lon);
@@ -514,7 +514,7 @@ describe('lobby lifecycle (integration)', () => {
     expect(hostMatch.match.status).toBe('playing');
     expect(hostMatch.match.currentRound).toBe(1);
     expect(hostMatch.match.round?.number).toBe(1);
-    expect(hostMatch.match.round).not.toHaveProperty('panoId');
+    expect(hostMatch.match.round).not.toHaveProperty('locationId');
     expect(hostMatch.match.round?.scene.seed).toEqual(expect.any(Number));
     expect(hostMatch.match.round?.candidates).toHaveLength(6);
     expect(hostMatch.match.you.attemptsTotal).toBe(3);
@@ -804,7 +804,7 @@ describe('lobby lifecycle (integration)', () => {
       }
       await vi.waitFor(async () => {
         const next = await prisma.lobbyRound.findFirstOrThrow({ where: { lobby: { code: host.lobby.code }, number: 2 } });
-        expect(next).toMatchObject({ panoId: 'test-pano-3', startedAt: null });
+        expect(next).toMatchObject({ locationId: 'test-loc-3', startedAt: null });
       });
       await expireReview(host.lobby.code, 1);
       for (const player of [host, guest]) {
@@ -1101,8 +1101,8 @@ describe('lobby lifecycle (integration)', () => {
     expect(body.match.results[0]?.score).toBeGreaterThan(0);
   });
 
-  it('uses the exact panorama to score the last attempt on timeout and rejects stale round selections', async () => {
-    panoramaLatitudeOffset = 0.0002;
+  it('uses the exact location to score the last attempt on timeout and rejects stale round selections', async () => {
+    locationLatitudeOffset = 0.0002;
     try {
       const host = await createLobby('medium', 'Host', 3);
       await joinLobby(host.lobby.code, 'Guest');
@@ -1110,7 +1110,7 @@ describe('lobby lifecycle (integration)', () => {
       const headers = { 'x-lobby-token': host.lobbyToken };
       const started = await app.inject({ method: 'POST', url: `${base}/start`, headers });
       const oldRoundId = started.json().match.round.id;
-      const actual = { ...MATCH_TARGETS[0], lat: MATCH_TARGETS[0].lat + panoramaLatitudeOffset };
+      const actual = { ...MATCH_TARGETS[0], lat: MATCH_TARGETS[0].lat + locationLatitudeOffset };
       const last = { lat: -20, lon: -60 };
       const firstResponse = await app.inject({ method: 'POST', url: `${base}/rounds/1/guess`, headers, payload: actual });
       expect(firstResponse.json().finalized).toBe(false);
@@ -1127,7 +1127,7 @@ describe('lobby lifecycle (integration)', () => {
       const stale = await app.inject({ method: 'POST', url: `${base}/selection`, headers, payload: { ...last, roundId: oldRoundId } });
       expect(stale.statusCode).toBe(409);
     } finally {
-      panoramaLatitudeOffset = 0;
+      locationLatitudeOffset = 0;
     }
   });
 
@@ -1645,7 +1645,7 @@ describe('lobby lifecycle (integration)', () => {
       data: {
         lobbyId: lobby.id,
         number: 1,
-        panoId: 'legacy-lobby-rome',
+        locationId: 'legacy-lobby-rome',
         targetIndex: 2, // Pre-diorama index 2 = Rome; current index 2 = Berlin
         targetLat: 41.8902,
         targetLon: 12.4923,

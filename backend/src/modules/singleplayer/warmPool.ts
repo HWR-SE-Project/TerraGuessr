@@ -1,21 +1,21 @@
 import type { RoundScene } from '../../domain/scene.js';
-import type { PanoramaProvider, PanoramaTarget } from './provider.js';
+import type { LocationProvider, LocationTarget } from './provider.js';
 import {
   selectRoundWithWeather,
   type IntelligenceLookup,
-  type PanoramaLocator,
+  type LocationLocator,
 } from './locationSelection.js';
 
 export interface WarmRoundEntry {
-  target: PanoramaTarget;
+  target: LocationTarget;
   scene: RoundScene;
   expiresAtMs: number;
 }
 
 export interface RoundWarmPoolOptions {
-  provider: PanoramaProvider;
+  provider: LocationProvider;
   intelligence: IntelligenceLookup;
-  locate?: PanoramaLocator;
+  locate?: LocationLocator;
   /** Target number of pre-validated Round 1 entries to keep ready in memory. */
   maxSize?: number;
   /** Max lifetime of a pooled entry (aligned with weatherCache 15m TTL). */
@@ -34,7 +34,7 @@ export interface RoundWarmPool {
    * Consume a fresh pre-validated Round 1 entry if available (or join an
    * already in-flight warm-up fetch), then trigger a background refill.
    */
-  take(): Promise<{ target: PanoramaTarget; scene: RoundScene } | null>;
+  take(): Promise<{ target: LocationTarget; scene: RoundScene } | null>;
   /** Current number of non-expired entries buffered in memory. */
   size(): number;
 }
@@ -171,7 +171,7 @@ export function createRoundWarmPool(
   }
 
   async function take(): Promise<{
-    target: PanoramaTarget;
+    target: LocationTarget;
     scene: RoundScene;
   } | null> {
     pruneExpired();

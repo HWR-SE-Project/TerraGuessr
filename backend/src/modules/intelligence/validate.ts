@@ -14,7 +14,7 @@ export function isFreshWeatherTimestamp(modelTime: string | null, now: number): 
 }
 
 /** R03: a round needs a fresh observation with all four core metrics. */
-export function isValidStreetWeather(weather: Weather, now = Date.now()): boolean {
+export function isValidRoundWeather(weather: Weather, now = Date.now()): boolean {
   return (
     weather !== null &&
     isFreshWeatherTimestamp(weather.modelTime, now) &&
@@ -26,7 +26,7 @@ export function isValidStreetWeather(weather: Weather, now = Date.now()): boolea
 }
 
 export function withCurrentRoundWeather(data: GeographicIntelligence): GeographicIntelligence {
-  return isValidStreetWeather(data.weather) ? data : { ...data, weather: null };
+  return isValidRoundWeather(data.weather) ? data : { ...data, weather: null };
 }
 
 /**

@@ -7,8 +7,8 @@ import type {
   LatLon,
   RoundScene,
   SceneLighting,
-  StreetResult,
-  StreetRound,
+  SoloResult,
+  SoloRound,
 } from '../../lib/contracts'
 import { haversineKm, mockGameRules, scoreForDistance } from '../../services/mock/gameRules'
 
@@ -266,7 +266,7 @@ export function buildTutorialRoundView(
     submittedGuesses: LatLon[]
     submittedCandidateIds: string[]
   },
-): Omit<StreetRound, 'startedAt'> {
+): Omit<SoloRound, 'startedAt'> {
   const rules = mockGameRules(scenario.difficulty)
   const extraMode =
     rules.extraData.mode === 'free'
@@ -351,7 +351,7 @@ export function evaluateTutorialRound(
   scenario: TutorialScenario,
   submittedPoints: LatLon[],
   pointsSpent: number,
-): StreetResult {
+): SoloResult {
   if (submittedPoints.length === 0) {
     return {
       roundId: scenario.id,
