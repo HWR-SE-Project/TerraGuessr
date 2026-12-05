@@ -1,46 +1,56 @@
-# TerraGuessr — Frontend v2 Architecture
+# TerraGuessr — Frontend Architecture
 
-A clean-room rebuild of the TerraGuessr frontend. Phase 1 is a fully
-functional, visually complete client backed by an in-memory mock layer; Phase 2
-replaces the mock layer with the real backend over HTTP.
+React 19 + TypeScript 7.0.2 + Vite SPA communicating with the Fastify +
+PostgreSQL backend over HTTP via a single typed service boundary.
 
 ## Principles
 
 - **One design system.** Tailwind CSS v4 + a small set of tokens (`src/styles/index.css`).
-- **One Button, one Dialog, one Dropdown.** Shared primitives in `src/components/ui`.
-- **Page-level state ownership.** Global state is limited to three tiny stores.
-- **A single service boundary.** Pages never import mocks or HTTP directly — only `src/services`.
+- **Shared UI primitives.** Reusable controls in `src/components/ui`.
+- **Page-level state ownership.** Global state is limited to small `useSyncExternalStore` stores in `src/state`.
+- **A single service boundary.** Pages never import HTTP clients or mocks directly — only `src/services`.
 - **No framework sprawl.** React + TypeScript + Vite + Tailwind + React Router +
-  Motion + React Three Fiber. No Redux/Zustand/React Query.
+  Framer Motion + React Three Fiber + Leaflet. No Redux/Zustand/React Query.
 
 ## Layout
 
 ```
 frontend/src/
-  main.tsx                    entry, router (createBrowserRouter)
-  styles/index.css            Tailwind theme + design tokens + shared surfaces
+  main.tsx                    entry, router (createBrowserRouter), RootErrorBoundary
+  styles/index.css            Tailwind v4 theme + design tokens + shared surfaces
   lib/
     contracts.ts              types mirrored from backend routes/contracts
     format.ts                 distance, scoring (R10), formatting
+    geodesic.ts               great-circle interpolation and coordinate normalization
     difficulty.ts             difficulty presentation + rules
+    rounds.ts                 shared round-count helpers
+    playerName.ts             display-name normalization helpers
+    lobby.ts                  lobby join-code formatting
     motion.ts                 shared motion variants
-    store.ts                  tiny useSyncExternalStore store
+    preloadRecovery.ts        Vite chunk-preload recovery on deploy skew
+    store.ts                  tiny useSyncExternalStore store with storage persistence
   services/
-    index.ts                  ⭐ the service boundary (mock in Phase 1)
-    mock/                     in-memory services + data (auth, singleplayer, lobbies, geo)
+    index.ts                  service boundary (wired to services/http/*)
+    http/                     HTTP clients (client, auth, singleplayer, lobbies, stats)
+    mock/                     in-memory mock services + fixtures for unit tests
   state/
     session.ts                current user + auth actions
-    preferences.ts            audio/language/fullscreen (guest + account)
-    avatar.ts                 avatar config (guest + account)
-    game.ts                   active singleplayer credentials
-    lobby.ts                  active lobby membership (code + token)
+    preferences.ts            audio/language/fullscreen (localStorage for guests, synced for accounts)
+    avatar.ts                 avatar config (localStorage for guests, synced for accounts)
+    game.ts                   active solo credentials (sessionStorage) + initial handoff
+    lobby.ts                  active lobby membership (localStorage)
+    gameRules.ts              cached /api/game-rules catalog
+    singleplayerWarmup.ts     Round 1 warm-pool trigger
   components/
-    ui/                       Button, IconButton, Input, Switch, Slider, Dialog, Dropdown, Logo, Icon
-    layout/                   Header (nav + account menu), SiteLayout, GameLayout
-    game/                     RoundStage, GuessMap, GeographicIntelligence,
-                              DifficultyPicker, CandidateList, Timer, TopHud
-  scene/                      R3F: Planet, Character, HomeScene, AvatarPreview, CosmicBackground, avatar
-  pages/                      home, auth, singleplayer, multiplayer, settings, avatar, how-to-play
+    ui/                       Button, Dialog, Dropdown, Form, Icon, Logo, SettingsCard
+    layout/                   Header, SiteLayout, GameLayout, ErrorFallback
+    game/                     RoundStage, GuessMap, GuessPanel, GeographicIntelligence,
+                              DifficultyPicker, CandidateList, RoundCountStepper,
+                              RoundResultDetails, PlayerBadge, Timer, TopHud
+  scene/                      R3F: Planet, Character, HomeScene, AvatarPreview,
+                              CosmicBackground, avatar, diorama/ (3D biome dioramas)
+  pages/                      home, auth, account, singleplayer, multiplayer, stats,
+                              settings, avatar, how-to-play, privacy
   assets/                     GLB models, earth fallback image, Google logo
 ```
 
@@ -48,56 +58,75 @@ frontend/src/
 
 ```
 /                          home (3D planet + explorer hero)
-/singleplayer              singleplayer setup (difficulty)
+/singleplayer              singleplayer setup (difficulty, fixed rounds 3–10 or endless)
 /singleplayer/play         immersive singleplayer game (GameLayout, no chrome)
 /multiplayer               create / join lobby hub
 /lobby/:code               waiting room
-/lobby/:code/play          immersive multiplayer match
-/settings                  preferences + account
+/lobby/:code/play          immersive multiplayer match (GameLayout, no chrome)
+/stats                     signed-in statistics & 6-month match history
+/settings                  game preferences
+/account                   account profile, email change, password, deletion
 /avatar                    avatar editor (3D preview)
-/how-to-play               tutorial (manual only, never auto-shown)
+/how-to-play               learning hub
+/how-to-play/tutorial      2-round interactive tutorial (GameLayout, manual only)
+/how-to-play/guide         Ultimate Field Guide
+/privacy                   data-usage & privacy overview
 /auth, /reset-password, /verify-email, /confirm-email-change
 ```
 
 `SiteLayout` renders the cosmic background + header + page transition for normal
-pages; `GameLayout` is full-screen with no chrome for active gameplay. The three
-`/verify-email`, `/reset-password`, `/confirm-email-change` paths match the URLs
-the backend embeds in emails.
+pages; `GameLayout` is full-screen with no chrome for active gameplay and the
+interactive tutorial. The `/verify-email`, `/reset-password`, and
+`/confirm-email-change` paths match the URLs the backend embeds in emails.
 
-## Service boundary (Phase 1 → Phase 2)
+## Client state persistence
 
-`src/services/index.ts` exports a single `api` object. Every page calls
-`api.auth.*`, `api.singleplayer.*`, `api.lobby.*`, `api.geo.*`. In Phase 1 these
-point at `services/mock/*`; in Phase 2 they are swapped for an HTTP
-implementation that speaks the exact same contracts (`lib/contracts.ts`).
+- **Singleplayer session (`src/state/game.ts`):** active solo credentials (`id`
+  and `playerToken`) are persisted in tab-scoped `sessionStorage` under
+  `terraguessr.solo.session.v1`, allowing page reloads to resume an active solo
+  game without two open tabs overwriting each other. An ephemeral in-memory
+  handoff carries the initial session from `POST /api/singleplayer/games` so
+  Round 1 starts without an extra fetch.
+- **Lobby membership (`src/state/lobby.ts`):** persisted in `localStorage` under
+  `terraguessr.lobby.session.v1` with cross-tab synchronization.
+- **Guest preferences & avatar (`src/state/preferences.ts`, `src/state/avatar.ts`):**
+  persisted in `localStorage` (`terraguessr.preferences.guest.v1`,
+  `terraguessr.avatar.guest.v1`) for guests and synced to the user's account via
+  the backend when signed in.
 
-The mock layer mirrors the backend routes faithfully:
+## Service boundary
 
-| Mock method | Backend route |
+`src/services/index.ts` exports a single `api` object backed by
+`src/services/http/*`. Every page calls `api.auth.*`, `api.singleplayer.*`,
+`api.lobby.*`, `api.stats.*`, or `api.gameRules()` using the shared contracts in
+`src/lib/contracts.ts`:
+
+| Client module | Backend route module |
 | --- | --- |
 | `api.auth.*` | `backend/src/modules/auth/routes.ts` |
 | `api.singleplayer.*` | `backend/src/modules/singleplayer/routes.ts` |
 | `api.lobby.*` | `backend/src/modules/lobbies/routes.ts` |
+| `api.stats.*` | `backend/src/modules/statistics/routes.ts` (`/api/me/statistics`), `backend/src/modules/results/routes.ts` (`/api/me/results`) |
+| `api.gameRules()` | `GET /api/game-rules` (`backend/src/app.ts`) |
 
-Mock-only behaviours (clearly documented, never presented as real):
-- Multiplayer bots (`BOT_NAMES`) stand in for other players.
-- Auth auto-verifies on register and persists to `localStorage`.
+In-memory mocks under `src/services/mock/*` are retained for unit tests only.
 
-## 3D scene
+## 3D scenes
 
 The home hero and avatar editor reuse the shipped GLB assets
 (`earth-origami.glb`, `puppet-kid.glb`). `Planet.tsx` merges the origami earth's
 ~214 facets into one draw call per material (7 total) for performance; `avatar.ts`
 tints the character's body parts by injecting a small uniform into each
 material's shader. The explorer's idle animation and cursor head-tracking come
-from `useAnimations` + `useHeadTracking`. Everything honours
-`prefers-reduced-motion` and falls back to a static image when WebGL is absent.
+from `useAnimations` + `useHeadTracking`. Gameplay rounds render procedural
+3D low-poly biome dioramas (`src/scene/diorama/`) inside `RoundStage` driven by
+server-supplied weather and elevation descriptors. Everything honours
+`prefers-reduced-motion` and falls back cleanly when WebGL is absent.
 
 ## Verification
 
-- `npm run typecheck` — TypeScript (strict)
-- `npm run lint` — oxlint
-- `npm test` — vitest unit tests
-- `npm run build` — production build
-- `node scripts/verify-v2.mjs` — Playwright smoke checks (console errors, overflow, interactions)
-- `node scripts/capture-final.mjs` — screenshots into `docs/screenshots-v2/`
+- `npm run typecheck` — TypeScript 7.0.2 (`tsc -b`, strict)
+- `npm run lint` — Oxlint
+- `npm test` — Vitest 5.1.2 unit/component tests
+- `npm run build` — production build (`tsc -b && vite build`)
+- `npm run test:e2e` (from repo root) — Playwright full-stack E2E suite against `docker-compose.test.yml` (with `fake-weather`)

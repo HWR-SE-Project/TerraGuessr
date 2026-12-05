@@ -55,7 +55,7 @@ This document records where TerraGuessr runs in production, how deployments and 
 
 | Name | Managed In | Notes |
 | :--- | :--- | :--- |
-| `NODE_ENV`, `SESSION_COOKIE_SECURE`, `TRUST_PROXY`, `LOG_LEVEL`, `MET_NO_BASE_URL` | `render.yaml` | Synced from the Render Blueprint. |
+| `NODE_ENV`, `SESSION_COOKIE_SECURE`, `TRUST_PROXY`, `LOG_LEVEL`, `MET_NO_BASE_URL`, `MET_NO_USER_AGENT` | `render.yaml` | Synced from the Render Blueprint (`MET_NO_USER_AGENT` identifies TerraGuessr per MET Norway ToS). |
 | `DATABASE_URL` | Render Dashboard (`sync: false`) | Same Neon direct PostgreSQL connection string as in GitHub Actions. |
 | `APP_BASE_URL`, `CORS_ORIGIN` | Render Dashboard (`sync: false`) | Public Vercel origin (e.g. `https://terraguessr.vercel.app`, no trailing slash). |
 | `SMTP_URL`, `SMTP_FROM` | Render Dashboard (`sync: false`) | Optional; enables outbound verification/recovery emails. |
