@@ -39,7 +39,7 @@
   },
   "overrides": [
     {
-      "files": ["test/fake-open-meteo/**"],
+      "files": ["test/fake-weather/**"],
       "rules": {
         "no-console": "off"
       }

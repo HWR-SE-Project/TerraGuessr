@@ -30,7 +30,7 @@ services:
   # here instead of the real API.
   fake-weather:
     build:
-      context: ./backend/test/fake-open-meteo
+      context: ./backend/test/fake-weather
       dockerfile: Dockerfile
     ports:
       - "${TERRAGUESSR_TEST_WEATHER_PORT:-4001}:4000"

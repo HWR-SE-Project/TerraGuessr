@@ -4,7 +4,7 @@
  * Assumes `DATABASE_URL` points to a disposable Postgres (CI `services:`
  * container or the docker compose test stack). Runs `prisma migrate deploy`
  * and builds a Fastify app with injected provider doubles so integration tests
- * never hit live external location APIs or Open-Meteo.
+ * never hit live external location APIs or MET Norway.
  */
 
 import { TEST_DEFAULT_DATABASE_URL } from './env.js'; // first: sets DATABASE_URL eagerly
