@@ -1,16 +1,22 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import Fastify from 'fastify';
+import type { FastifyRequest } from 'fastify';
+import rateLimit from '@fastify/rate-limit';
 import type { PrismaClient } from '@prisma/client';
 
 import { buildApp } from '../../src/app.js';
 import type { Env } from '../../src/config/env.js';
 import { RATE_LIMITS } from '../../src/config/constants.js';
+import { generatePlayerToken, hashPlayerToken } from '../../src/plugins/auth.js';
 import { registerErrorHandler } from '../../src/plugins/errorHandler.js';
 import { createStrictBodySchemaController } from '../../src/plugins/validation.js';
 import { registerAuthRoutes } from '../../src/modules/auth/routes.js';
 import { hashSecret } from '../../src/modules/auth/service.js';
 import { SESSION_COOKIE_NAME } from '../../src/modules/auth/cookies.js';
-import { registerLobbiesRoutes } from '../../src/modules/lobbies/routes.js';
+import {
+  lobbyPollRateLimitKey,
+  registerLobbiesRoutes,
+} from '../../src/modules/lobbies/routes.js';
 import { registerSingleplayerRoutes } from '../../src/modules/singleplayer/routes.js';
 
 function baseEnv(): Env {
@@ -299,6 +305,212 @@ describe('global baseline rate limiting', () => {
         expect(ready.statusCode).toBe(200);
         expect(ready.headers['x-ratelimit-limit']).toBeUndefined();
       }
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('lobby polling rate limiting (token-scoped + IP ceiling)', () => {
+  function fakeRequest(ip: string, token?: string): FastifyRequest {
+    return {
+      ip,
+      headers: token === undefined ? {} : { 'x-lobby-token': token },
+    } as unknown as FastifyRequest;
+  }
+
+  it('keys valid lobby tokens by SHA-256 hash and falls back to normalized IP for missing/invalid headers', () => {
+    const token = generatePlayerToken();
+    expect(lobbyPollRateLimitKey(fakeRequest('203.0.113.10', token))).toBe(
+      `lobby-poll:${hashPlayerToken(token)}`,
+    );
+
+    // Missing, blank, short, non-base64url, or oversized headers fall back to IP.
+    for (const invalid of [
+      undefined,
+      '',
+      'short',
+      'not-a-real-token',
+      `${'a'.repeat(40)}!!`,
+      'a'.repeat(129),
+    ]) {
+      expect(lobbyPollRateLimitKey(fakeRequest('::ffff:203.0.113.10', invalid))).toBe(
+        '203.0.113.10',
+      );
+    }
+  });
+
+  it('isolates polling quotas for distinct tokens behind a shared NAT IP on both waiting-room and match routes', async () => {
+    const readyDb = { $queryRaw: vi.fn().mockResolvedValue([{ '?column?': 1 }]) };
+    const app = await buildApp({ readyDb });
+    const sharedIp = '203.0.113.10';
+    const tokenA = generatePlayerToken();
+    const tokenB = generatePlayerToken();
+
+    try {
+      for (const path of ['/api/lobbies/invalid', '/api/lobbies/invalid/match']) {
+        // Player A exhausts their entire 180 req/min polling budget from the shared IP.
+        let lastA;
+        for (let i = 0; i <= RATE_LIMITS.poll.max; i += 1) {
+          lastA = await app.inject({
+            method: 'GET',
+            url: path,
+            remoteAddress: sharedIp,
+            headers: { 'x-lobby-token': tokenA },
+          });
+        }
+        expect(lastA!.statusCode).toBe(429);
+        expect(lastA!.json()).toMatchObject({ error: { code: 'RATE_LIMITED' } });
+        expect(Number(lastA!.headers['retry-after'])).toBeGreaterThan(0);
+
+        // Player B from the exact same NAT IP still has their full independent budget.
+        const firstB = await app.inject({
+          method: 'GET',
+          url: path,
+          remoteAddress: sharedIp,
+          headers: { 'x-lobby-token': tokenB },
+        });
+        expect(firstB.statusCode).toBe(400);
+        expect(Number(firstB.headers['x-ratelimit-limit'])).toBe(RATE_LIMITS.poll.max);
+        expect(Number(firstB.headers['x-ratelimit-remaining'])).toBe(
+          RATE_LIMITS.poll.max - 1,
+        );
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('forces malformed tokens onto the shared IP fallback bucket', async () => {
+    const readyDb = { $queryRaw: vi.fn().mockResolvedValue([{ '?column?': 1 }]) };
+    const app = await buildApp({ readyDb });
+    const ip = '198.51.100.42';
+
+    try {
+      let lastRes;
+      for (let i = 0; i <= RATE_LIMITS.poll.max; i += 1) {
+        lastRes = await app.inject({
+          method: 'GET',
+          url: '/api/lobbies/invalid',
+          remoteAddress: ip,
+          // Distinct invalid/short tokens on every request must still share the IP bucket.
+          headers: { 'x-lobby-token': `bad-${i}` },
+        });
+      }
+      expect(lastRes!.statusCode).toBe(429);
+      expect(lastRes!.json()).toMatchObject({ error: { code: 'RATE_LIMITED' } });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('enforces a coarse per-IP ceiling so rotating random valid-format tokens cannot bypass rate limiting', async () => {
+    const findUnique = vi.fn().mockResolvedValue(null);
+    const db = { lobby: { findUnique } } as unknown as PrismaClient;
+    const app = Fastify({
+      logger: { level: 'silent' },
+      schemaController: createStrictBodySchemaController(),
+    });
+    registerErrorHandler(app);
+    await app.register(rateLimit, {
+      global: true,
+      max: RATE_LIMITS.globalDefault.max,
+      timeWindow: RATE_LIMITS.globalDefault.timeWindow,
+    });
+    registerLobbiesRoutes(app, db, {
+      pollIpRateLimit: { max: 5, timeWindow: '1 minute' },
+    });
+
+    try {
+      const attackerIp = '198.51.100.7';
+      for (let i = 0; i < 5; i += 1) {
+        const res = await app.inject({
+          method: 'GET',
+          url: '/api/lobbies/ABC234/match',
+          remoteAddress: attackerIp,
+          headers: { 'x-lobby-token': generatePlayerToken() },
+        });
+        expect(res.statusCode).toBe(404);
+      }
+
+      // 6th request with yet another random token hits the IP ceiling before reaching the DB.
+      const sixth = await app.inject({
+        method: 'GET',
+        url: '/api/lobbies/ABC234/match',
+        remoteAddress: attackerIp,
+        headers: { 'x-lobby-token': generatePlayerToken() },
+      });
+      expect(sixth.statusCode).toBe(429);
+      expect(sixth.json()).toMatchObject({ error: { code: 'RATE_LIMITED' } });
+      expect(Number(sixth.headers['retry-after'])).toBeGreaterThan(0);
+
+      // Subsequent requests are rejected immediately in `onRequest` as well.
+      const seventh = await app.inject({
+        method: 'GET',
+        url: '/api/lobbies/ABC234',
+        remoteAddress: attackerIp,
+        headers: { 'x-lobby-token': generatePlayerToken() },
+      });
+      expect(seventh.statusCode).toBe(429);
+      expect(findUnique).toHaveBeenCalledTimes(5);
+
+      // Another IP is completely unaffected.
+      const otherIp = await app.inject({
+        method: 'GET',
+        url: '/api/lobbies/ABC234/match',
+        remoteAddress: '198.51.100.8',
+        headers: { 'x-lobby-token': generatePlayerToken() },
+      });
+      expect(otherIp.statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('does not let one over-quota token behind a shared NAT burn the IP ceiling for other players', async () => {
+    const findUnique = vi.fn().mockResolvedValue(null);
+    const db = { lobby: { findUnique } } as unknown as PrismaClient;
+    const app = Fastify({
+      logger: { level: 'silent' },
+      schemaController: createStrictBodySchemaController(),
+    });
+    registerErrorHandler(app);
+    await app.register(rateLimit, {
+      global: true,
+      max: RATE_LIMITS.globalDefault.max,
+      timeWindow: RATE_LIMITS.globalDefault.timeWindow,
+    });
+    registerLobbiesRoutes(app, db, {
+      pollIpRateLimit: { max: RATE_LIMITS.poll.max + 10, timeWindow: '1 minute' },
+    });
+
+    try {
+      const sharedIp = '203.0.113.55';
+      const noisyToken = generatePlayerToken();
+      const healthyToken = generatePlayerToken();
+
+      // Noisy client sends 50 requests past its per-token limit (230 total).
+      for (let i = 0; i < RATE_LIMITS.poll.max + 50; i += 1) {
+        await app.inject({
+          method: 'GET',
+          url: '/api/lobbies/ABC234/match',
+          remoteAddress: sharedIp,
+          headers: { 'x-lobby-token': noisyToken },
+        });
+      }
+
+      // Healthy client behind the same NAT can still poll because rejected
+      // over-quota requests did not increment the shared IP ceiling.
+      const healthy = await app.inject({
+        method: 'GET',
+        url: '/api/lobbies/ABC234/match',
+        remoteAddress: sharedIp,
+        headers: { 'x-lobby-token': healthyToken },
+      });
+      expect(healthy.statusCode).toBe(404);
+      expect(Number(healthy.headers['x-ratelimit-remaining'])).toBe(
+        RATE_LIMITS.poll.max - 1,
+      );
     } finally {
       await app.close();
     }

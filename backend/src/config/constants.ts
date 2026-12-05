@@ -50,8 +50,14 @@ export const LOBBY_CONTINUE_WINDOW_MS = 30 * 1000;
 export const RATE_LIMITS = {
   /** Baseline global limit for routes without a stricter per-route override. */
   globalDefault: { max: 240, timeWindow: '1 minute' },
-  /** Multiplayer waiting-room & active-match polling (1–1.5s cadence, NAT-safe). */
+  /** Multiplayer waiting-room & active-match polling (1–1.5s cadence, per lobby token). */
   poll: { max: 180, timeWindow: '1 minute' },
+  /**
+   * Coarse per-IP ceiling across lobby polling routes so rotating arbitrary
+   * tokens cannot bypass abuse protection while still accommodating a full
+   * 16-player lobby behind a shared NAT (16 × 180 req/min).
+   */
+  pollIp: { max: MAX_LOBBY_MEMBERS * 180, timeWindow: '1 minute' },
   /** Standard game-scoped reads/writes. */
   standard: { max: 30, timeWindow: '1 minute' },
   /** Light authenticated reads (results history, lobby reads). */

@@ -3,12 +3,14 @@
  * deleting require the client-held lobby token via `X-Lobby-Token` (ADR-0011).
  */
 
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { PrismaClient } from '@prisma/client';
+import { normalizeIP } from '@fastify/rate-limit';
 
 import { prisma } from '../../db/prisma.js';
 import { RATE_LIMITS } from '../../config/constants.js';
-import { readTokenHeader } from '../../plugins/auth.js';
+import { hashPlayerToken, readTokenHeader } from '../../plugins/auth.js';
+import { AppError } from '../../plugins/errors.js';
 import {
   CreateLobbyBody,
   CreateLobbyResponse,
@@ -63,10 +65,35 @@ function optionalLobbyToken(request: FastifyRequest): string | undefined {
   return readTokenHeader(request, 'x-lobby-token');
 }
 
+/**
+ * Opaque lobby tokens are 256-bit base64url strings (43 chars from
+ * `generatePlayerToken()`). Rejecting empty, short, malformed, or oversized
+ * headers before hashing avoids hashing arbitrary untrusted payloads and keeps
+ * unauthenticated / invalid headers on the IP fallback bucket.
+ */
+const LOBBY_POLL_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
+
+/**
+ * Derive the rate-limit bucket for lobby polling routes (`GET /api/lobbies/:code`
+ * and `GET /api/lobbies/:code/match`). Valid-format `X-Lobby-Token` headers are
+ * keyed by SHA-256 hash (`lobby-poll:<hash>`) so players behind a shared NAT do
+ * not exhaust each other's quota; missing or malformed tokens fall back to the
+ * normalized client IP.
+ */
+export function lobbyPollRateLimitKey(request: FastifyRequest): string {
+  const rawToken = readTokenHeader(request, 'x-lobby-token');
+  if (rawToken !== undefined && LOBBY_POLL_TOKEN_PATTERN.test(rawToken)) {
+    return `lobby-poll:${hashPlayerToken(rawToken)}`;
+  }
+  return normalizeIP(request.ip);
+}
+
 export interface LobbyRouteOptions {
   provider?: PanoramaProvider;
   intelligence?: IntelligenceLookup;
   locate?: PanoramaLocator;
+  /** Override the coarse per-IP polling ceiling (defaults to `RATE_LIMITS.pollIp`). */
+  pollIpRateLimit?: { max: number; timeWindow: string | number };
 }
 
 /** Register the lobby routes. `db` and provider are injectable for tests. */
@@ -78,6 +105,50 @@ export function registerLobbiesRoutes(
   const provider = options.provider ?? catalogLocationProvider();
   const intelligence = options.intelligence;
   const locate = options.locate;
+  const pollRouteRateLimit = {
+    ...RATE_LIMITS.poll,
+    keyGenerator: lobbyPollRateLimitKey,
+  };
+  const pollIpLimit = options.pollIpRateLimit ?? RATE_LIMITS.pollIp;
+  const checkPollIpLimit = app.hasDecorator('createRateLimit')
+    ? app.createRateLimit({
+        max: pollIpLimit.max,
+        timeWindow: pollIpLimit.timeWindow,
+      })
+    : null;
+
+  function rejectPollRateLimit(
+    reply: FastifyReply,
+    limit: { max: number; ttlInSeconds: number },
+  ): never {
+    const retryAfter = Math.max(1, limit.ttlInSeconds);
+    reply.header('x-ratelimit-limit', limit.max);
+    reply.header('x-ratelimit-remaining', 0);
+    reply.header('x-ratelimit-reset', retryAfter);
+    reply.header('retry-after', retryAfter);
+    throw new AppError(429, 'Too many requests', 'RATE_LIMITED');
+  }
+
+  // Peek before the per-token limiter so an IP that already exhausted the coarse
+  // ceiling cannot keep inserting fresh random-token keys into the local LRU,
+  // while incrementing only in `preValidation` so a single over-quota client
+  // behind a shared NAT cannot burn the IP ceiling for other players.
+  const pollRouteHooks = checkPollIpLimit
+    ? {
+        onRequest: async (request: FastifyRequest, reply: FastifyReply) => {
+          const result = await checkPollIpLimit(request, { increment: false });
+          if (!result.isAllowed && result.isExceeded) {
+            rejectPollRateLimit(reply, result);
+          }
+        },
+        preValidation: async (request: FastifyRequest, reply: FastifyReply) => {
+          const result = await checkPollIpLimit(request);
+          if (!result.isAllowed && result.isExceeded) {
+            rejectPollRateLimit(reply, result);
+          }
+        },
+      }
+    : {};
 
   app.post(
     '/api/lobbies',
@@ -104,7 +175,8 @@ export function registerLobbiesRoutes(
   app.get(
     '/api/lobbies/:code',
     {
-      config: { rateLimit: RATE_LIMITS.poll },
+      config: { rateLimit: pollRouteRateLimit },
+      ...pollRouteHooks,
       schema: {
         params: LobbyCodeParams,
         response: { 200: LobbyView },
@@ -189,7 +261,8 @@ export function registerLobbiesRoutes(
   app.get(
     '/api/lobbies/:code/match',
     {
-      config: { rateLimit: RATE_LIMITS.poll },
+      config: { rateLimit: pollRouteRateLimit },
+      ...pollRouteHooks,
       schema: {
         params: LobbyCodeParams,
         response: { 200: LobbyMatchResponse },
