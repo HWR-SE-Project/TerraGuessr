@@ -11,6 +11,7 @@ import {
 import { registerErrorHandler } from '../../src/plugins/errorHandler.js';
 import {
   LOBBY_ROUND_REVIEW_MS,
+  LOBBY_TTL_MS,
   MAX_LOBBY_MEMBERS,
 } from '../../src/config/constants.js';
 import { gameRulesFor } from '../../src/domain/gameRules.js';
@@ -29,6 +30,8 @@ import {
 import {
   continueLobbyRoundReview,
   getLobbyMatch,
+  requestLobbyContinue,
+  startLobbyMatch,
 } from '../../src/modules/lobbies/match.js';
 import {
   computeWeakEtag,
@@ -712,6 +715,185 @@ describe('getLobbyMatch idle polling', () => {
     expect(updateMany).toHaveBeenCalledTimes(1);
     expect(response.match.status).toBe('finished');
     expect(response.match.reviewPrompt).toBeNull();
+  });
+
+  it('extends Lobby.expiresAt by LOBBY_TTL_MS on both match start and rematch', async () => {
+    const now = Date.now();
+    const soonExpiring = new Date(now + 60_000);
+    const provider = vi.fn(async (used: number[]) => ({
+      locationId: `loc:${used.length}`,
+      targetIndex: used.length,
+      lat: 51.5074,
+      lon: -0.1278,
+      biome: 'urban' as const,
+      placeName: 'London',
+    }));
+    const intelligence = vi.fn(async () => ({
+      fetchedAt: new Date(now).toISOString(),
+      cached: false,
+      weather: {
+        modelTime: new Date(now).toISOString(),
+        temperatureC: 15,
+        condition: 'Clear sky' as const,
+        windSpeedKmh: 10,
+        windDirectionDeg: 180,
+        humidityPct: 50,
+        pressureHpa: 1015,
+        precipitationMm: 0,
+        precipitationIntervalMinutes: 60,
+      },
+      environment: {
+        elevationM: 20,
+        reliefM: null,
+        terrain: null,
+        biome: null,
+        vegetation: null,
+      },
+      climate: null,
+    }));
+
+    function makeTransitionDb(initialRow: ReturnType<typeof matchLobbyRow>) {
+      const lobbyUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+      const startedRow = matchLobbyRow({
+        status: 'playing',
+        matchId: 'match-next',
+        currentRound: 1,
+        startedAt: new Date(now),
+        finishedAt: null,
+        expiresAt: new Date(now + LOBBY_TTL_MS),
+      });
+      const findUnique = vi
+        .fn()
+        .mockResolvedValueOnce(initialRow)
+        .mockResolvedValueOnce(startedRow);
+      const tx = {
+        lobby: { updateMany: lobbyUpdateMany },
+        lobbyRound: {
+          deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+          create: vi.fn().mockResolvedValue({ id: 'round-new' }),
+          findUniqueOrThrow: vi.fn().mockResolvedValue({ id: 'round-new' }),
+          update: vi.fn().mockResolvedValue({ id: 'round-new' }),
+        },
+        lobbyMember: {
+          updateMany: vi.fn().mockResolvedValue({ count: 2 }),
+        },
+      };
+      const db = {
+        lobby: { findUnique },
+        lobbyMember: { update: vi.fn().mockResolvedValue({}) },
+        $transaction: vi.fn(async (callback: (client: typeof tx) => unknown) =>
+          callback(tx),
+        ),
+      } as unknown as PrismaLike;
+      return { db, lobbyUpdateMany, findUnique };
+    }
+
+    // 1) Initial match start from a nearly-expired waiting lobby extends expiresAt.
+    const startBefore = Date.now();
+    const startCtx = makeTransitionDb(
+      matchLobbyRow({
+        status: 'waiting',
+        roundsTotal: 3,
+        currentRound: 0,
+        startedAt: null,
+        expiresAt: soonExpiring,
+        rounds: [],
+      }),
+    );
+    await startLobbyMatch(
+      'ABC234',
+      HOST_TOKEN,
+      startCtx.db,
+      provider,
+      intelligence,
+    );
+    const startAfter = Date.now();
+    const startUpdate = (
+      startCtx.lobbyUpdateMany.mock.calls[0] as [
+        { where: { status: string }; data: { expiresAt: Date; matchId: string } },
+      ]
+    )[0];
+    expect(startUpdate.where.status).toBe('waiting');
+    expect(startUpdate.data.expiresAt.getTime()).toBeGreaterThanOrEqual(
+      startBefore + LOBBY_TTL_MS,
+    );
+    expect(startUpdate.data.expiresAt.getTime()).toBeLessThanOrEqual(
+      startAfter + LOBBY_TTL_MS,
+    );
+
+    // 2) Rematch from a nearly-expired finished lobby extends expiresAt and rotates matchId.
+    const rematchBefore = Date.now();
+    const finishedBeforeContinue = matchLobbyRow({
+      status: 'finished',
+      matchId: 'match-old',
+      roundsTotal: 3,
+      finishedAt: new Date(now - 5_000),
+      expiresAt: soonExpiring,
+      members: [
+        member({
+          selectionLat: null,
+          selectionLon: null,
+          continueRequestedAt: null,
+          userId: null,
+        }),
+        member({
+          id: 'member-2',
+          playerTokenHash: hashPlayerToken('guest-token'),
+          displayName: 'Guest',
+          selectionLat: null,
+          selectionLon: null,
+          continueRequestedAt: new Date(now - 2_000),
+          userId: null,
+        }),
+      ],
+    });
+    const finishedAllReady = matchLobbyRow({
+      ...finishedBeforeContinue,
+      members: [
+        member({
+          selectionLat: null,
+          selectionLon: null,
+          continueRequestedAt: new Date(now),
+          userId: null,
+        }),
+        finishedBeforeContinue.members[1],
+      ],
+    });
+    const rematchCtx = makeTransitionDb(finishedBeforeContinue);
+    rematchCtx.findUnique
+      .mockReset()
+      .mockResolvedValueOnce(finishedBeforeContinue)
+      .mockResolvedValueOnce(finishedAllReady)
+      .mockResolvedValueOnce(
+        matchLobbyRow({
+          status: 'playing',
+          matchId: 'match-rematch',
+          currentRound: 1,
+          expiresAt: new Date(now + LOBBY_TTL_MS),
+        }),
+      );
+
+    await requestLobbyContinue(
+      'ABC234',
+      HOST_TOKEN,
+      rematchCtx.db,
+      provider,
+      intelligence,
+    );
+    const rematchAfter = Date.now();
+    const rematchUpdate = (
+      rematchCtx.lobbyUpdateMany.mock.calls[0] as [
+        { where: { status: string }; data: { expiresAt: Date; matchId: string } },
+      ]
+    )[0];
+    expect(rematchUpdate.where.status).toBe('finished');
+    expect(rematchUpdate.data.matchId).not.toBe('match-old');
+    expect(rematchUpdate.data.expiresAt.getTime()).toBeGreaterThanOrEqual(
+      rematchBefore + LOBBY_TTL_MS,
+    );
+    expect(rematchUpdate.data.expiresAt.getTime()).toBeLessThanOrEqual(
+      rematchAfter + LOBBY_TTL_MS,
+    );
   });
 });
 

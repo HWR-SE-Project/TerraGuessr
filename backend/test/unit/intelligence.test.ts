@@ -304,6 +304,87 @@ describe('MET Norway intelligence provider boundary', () => {
     expect(stale.cached).toBe(false);
   });
 
+  it('caps cache expiry at the 120-minute observation deadline even when Expires is 60 minutes out', async () => {
+    let now = Date.parse('2026-11-19T12:50:00Z');
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        metNoResponse('2026-11-19T11:00:00Z', {
+          hours: 0,
+          expiresHeader: 'Thu, 19 Nov 2026 13:50:00 GMT',
+        }),
+      )
+      .mockResolvedValueOnce(
+        metNoResponse('2026-11-19T13:00:00Z', {
+          hours: 0,
+          detailsOverride: { air_temperature: 15.5 },
+          expiresHeader: 'Thu, 19 Nov 2026 14:00:00 GMT',
+        }),
+      );
+    const get = createIntelligenceProvider({
+      fetcher,
+      now: () => now,
+    });
+
+    const first = await get(50, 10);
+    expect(first.cached).toBe(false);
+    expect(first.weather?.modelTime).toBe('2026-11-19T11:00:00Z');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    // At 12:59 (119m old), the cached observation is still fresh.
+    now = Date.parse('2026-11-19T12:59:00Z');
+    const hit = await get(50, 10);
+    expect(hit.cached).toBe(true);
+    expect(hit.weather?.modelTime).toBe('2026-11-19T11:00:00Z');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    // At 13:00 (120m old), the capped cache entry has expired well before the
+    // 13:50 Expires header, so the cache evicts it and fetches fresh weather.
+    now = Date.parse('2026-11-19T13:00:00Z');
+    const refreshed = await get(50, 10);
+    expect(refreshed.cached).toBe(false);
+    expect(refreshed.weather?.modelTime).toBe('2026-11-19T13:00:00Z');
+    expect(refreshed.weather?.temperatureC).toBe(15.5);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+
+    // The refreshed entry is now cached cleanly.
+    now = Date.parse('2026-11-19T13:10:00Z');
+    const refreshedHit = await get(50, 10);
+    expect(refreshedHit.cached).toBe(true);
+    expect(refreshedHit.weather?.modelTime).toBe('2026-11-19T13:00:00Z');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retain an observation fetched right at the 120-minute boundary in the cache', async () => {
+    let now = Date.parse('2026-11-19T13:00:00Z');
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        metNoResponse('2026-11-19T11:00:00Z', {
+          hours: 0,
+          expiresHeader: 'Thu, 19 Nov 2026 14:00:00 GMT',
+        }),
+      )
+      .mockResolvedValueOnce(
+        metNoResponse('2026-11-19T13:00:00Z', { hours: 0 }),
+      );
+    const get = createIntelligenceProvider({
+      fetcher,
+      now: () => now,
+    });
+
+    const boundary = await get(50, 10);
+    expect(boundary.weather?.modelTime).toBe('2026-11-19T11:00:00Z');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    // Next read even 1 second later must not reuse the boundary entry.
+    now = Date.parse('2026-11-19T13:00:01Z');
+    const next = await get(50, 10);
+    expect(next.cached).toBe(false);
+    expect(next.weather?.modelTime).toBe('2026-11-19T13:00:00Z');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it('caches elevation from the initial weather lookup so unlocking needs zero extra HTTP calls', async () => {
     const now = Date.parse('2026-11-19T12:05:00Z');
     const fetcher = vi.fn(async () => metNoResponse('2026-11-19T12:00:00Z', { altitudeM: 250 }));
