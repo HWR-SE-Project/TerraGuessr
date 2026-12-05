@@ -1,6 +1,6 @@
 import type { WeatherCondition } from '../../lib/contracts'
 
-// Mock geography: a small catalogue of real, Street-View-covered places used
+// Mock geography: a small catalogue of curated global land locations used
 // to power Phase 1 gameplay. In Phase 2 the backend generates rounds server-side
 // and the client never sees the answer coordinates until a guess is submitted.
 

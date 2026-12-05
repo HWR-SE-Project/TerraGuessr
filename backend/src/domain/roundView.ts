@@ -15,7 +15,7 @@ import type { LatLon } from './distance.js';
 import { evaluateGuess } from './scoring.js';
 import { applyPointPenalty } from './roundFlow.js';
 
-/** The minimal attempt shape both StreetRoundAttempt and LobbyRoundAttempt satisfy. */
+/** The minimal attempt shape both SoloRoundAttempt and LobbyRoundAttempt satisfy. */
 export interface AttemptLike {
   score: number;
   distanceKm: number;

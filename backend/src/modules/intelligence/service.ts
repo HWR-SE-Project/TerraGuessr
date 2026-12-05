@@ -69,7 +69,7 @@ interface Entry<T> {
   expires: number;
 }
 
-// Per-process, bounded caches: no persistence of panorama positions or provider payloads.
+// Per-process, bounded caches: no persistence of location coordinates or provider payloads.
 class Cache<T> {
   private entries = new Map<string, Entry<T>>();
   get(key: string, now: number): T | undefined {

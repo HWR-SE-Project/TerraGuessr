@@ -69,10 +69,10 @@ import {
   generateSceneSeed,
   selectRoundWithWeather,
   type IntelligenceLookup,
-  type PanoramaLocator,
+  type LocationLocator,
 } from '../singleplayer/locationSelection.js';
-import type { PanoramaProvider, PanoramaTarget } from '../singleplayer/provider.js';
-import { PanoramaError } from '../singleplayer/providerErrors.js';
+import type { LocationProvider, LocationTarget } from '../singleplayer/provider.js';
+import { LocationError } from '../singleplayer/providerErrors.js';
 import {
   LobbyConflictError,
   LobbyForbiddenError,
@@ -198,10 +198,10 @@ function resultPoint(round: MatchRound, result: LobbyRoundResult): LatLon {
   };
 }
 
-async function roundPoint(round: MatchRound, locate?: PanoramaLocator): Promise<LatLon> {
+async function roundPoint(round: MatchRound, locate?: LocationLocator): Promise<LatLon> {
   const firstResult = round.results[0];
   if (firstResult) return resultPoint(round, firstResult);
-  return locate ? locate(round.panoId) : { lat: round.targetLat, lon: round.targetLon };
+  return locate ? locate(round.locationId) : { lat: round.targetLat, lon: round.targetLon };
 }
 
 function resultView(
@@ -333,9 +333,9 @@ function prepareFollowingRound(
   nextRoundId: string,
   reviewEndsAt: Date,
   db: PrismaClient,
-  provider: PanoramaProvider,
+  provider: LocationProvider,
   intelligence: IntelligenceLookup,
-  locate?: PanoramaLocator,
+  locate?: LocationLocator,
 ): Promise<void> {
   const pending = nextRoundPreparations.get(nextRoundId);
   if (pending) return pending;
@@ -345,7 +345,7 @@ function prepareFollowingRound(
     const validAt = new Date(Math.max(Date.now(), reviewEndsAt.getTime()));
     if (!next || next.startedAt || (next.weatherValidUntil && next.weatherValidUntil >= validAt)) return;
     if (next.weatherExhausted) {
-      throw new PanoramaError(
+      throw new LocationError(
         'No location with available weather data could be found nearby. Please retry.',
         'WEATHER_UNAVAILABLE',
         next.weatherAttemptedIndices,
@@ -356,7 +356,7 @@ function prepareFollowingRound(
       .filter((round) => round.id !== nextRoundId)
       .map((round) => round.targetIndex);
     const planned = {
-      panoId: next.panoId,
+      locationId: next.locationId,
       targetIndex: next.targetIndex,
       lat: next.targetLat,
       lon: next.targetLon,
@@ -375,7 +375,7 @@ function prepareFollowingRound(
         },
       );
     } catch (error) {
-      if (error instanceof PanoramaError && error.code === 'WEATHER_UNAVAILABLE') {
+      if (error instanceof LocationError && error.code === 'WEATHER_UNAVAILABLE') {
         await db.lobbyRound.updateMany({
           where: {
             id: next.id,
@@ -402,7 +402,7 @@ function prepareFollowingRound(
         OR: [{ weatherValidUntil: null }, { weatherValidUntil: { lt: validAt } }],
       },
       data: {
-        panoId: target.panoId,
+        locationId: target.locationId,
         targetIndex: target.targetIndex,
         targetLat: target.lat,
         targetLon: target.lon,
@@ -432,9 +432,9 @@ async function ensureLobbyProgress(
   lobby: MatchLobby,
   db: PrismaClient,
   now: Date,
-  provider?: PanoramaProvider,
+  provider?: LocationProvider,
   intelligence?: IntelligenceLookup,
-  locate?: PanoramaLocator,
+  locate?: LocationLocator,
 ): Promise<LobbyProgressResult> {
   if (lobby.status !== 'playing') return { mutated: false };
 
@@ -581,14 +581,14 @@ async function ensureLobbyProgress(
     return { mutated: true };
   } catch (error) {
     if (error instanceof LobbyUnavailableError) return { mutated: true, unavailable: error };
-    if (error instanceof PanoramaError) {
+    if (error instanceof LocationError) {
       return { mutated: true, unavailable: new LobbyUnavailableError(error.reason, error.code) };
     }
     throw error;
   }
 }
 
-interface PlannedLobbyRound extends PanoramaTarget {
+interface PlannedLobbyRound extends LocationTarget {
   number: number;
   scene: RoundScene | null;
   weatherValidUntil: Date | null;
@@ -604,9 +604,9 @@ interface PlannedLobbyRound extends PanoramaTarget {
  */
 async function planLobbyRounds(
   lobby: MatchLobby,
-  provider: PanoramaProvider,
+  provider: LocationProvider,
   intelligence: IntelligenceLookup,
-  locate?: PanoramaLocator,
+  locate?: LocationLocator,
 ): Promise<PlannedLobbyRound[]> {
   const planned: PlannedLobbyRound[] = [];
   const used: number[] = [];
@@ -645,7 +645,7 @@ async function planLobbyRounds(
       });
     }
   } catch (error) {
-    if (error instanceof PanoramaError) {
+    if (error instanceof LocationError) {
       throw new LobbyUnavailableError(error.reason, error.code);
     }
     throw error;
@@ -692,7 +692,7 @@ async function beginLobbyMatch(
         data: {
           lobbyId: lobby.id,
           number: round.number,
-          panoId: round.panoId,
+          locationId: round.locationId,
           targetIndex: round.targetIndex,
           targetLat: round.lat,
           targetLon: round.lon,
@@ -848,9 +848,9 @@ async function resolveFinishedLobby(
   lobby: MatchLobby,
   db: PrismaClient,
   now: Date,
-  provider?: PanoramaProvider,
+  provider?: LocationProvider,
   intelligence?: IntelligenceLookup,
-  locate?: PanoramaLocator,
+  locate?: LocationLocator,
 ): Promise<boolean> {
   if (lobby.status !== 'finished') return false;
 
@@ -1086,9 +1086,9 @@ async function matchResponse(
   code: string,
   rawToken: string,
   db: PrismaClient,
-  provider?: PanoramaProvider,
+  provider?: LocationProvider,
   intelligence?: IntelligenceLookup,
-  locate?: PanoramaLocator,
+  locate?: LocationLocator,
   preloaded?: MatchLobby,
 ): Promise<LobbyMatchResponse> {
   let current = preloaded ?? (await loadMatchLobby(code, db));
@@ -1143,9 +1143,9 @@ export async function startLobbyMatch(
   code: string,
   rawToken: string,
   db: PrismaClient = prisma,
-  provider?: PanoramaProvider,
+  provider?: LocationProvider,
   intelligence?: IntelligenceLookup,
-  locate?: PanoramaLocator,
+  locate?: LocationLocator,
 ): Promise<LobbyMatchResponse> {
   const lobby = await loadMatchLobby(code, db);
   assertHost(lobby, memberForToken(lobby, rawToken));
@@ -1163,7 +1163,7 @@ export async function startLobbyMatch(
   }
   if (!provider || !intelligence) {
     throw new LobbyUnavailableError(
-      'Street View is not configured on this server.',
+      'Location provider is not configured on this server.',
     );
   }
 
@@ -1177,9 +1177,9 @@ export async function getLobbyMatch(
   code: string,
   rawToken: string,
   db: PrismaClient = prisma,
-  provider?: PanoramaProvider,
+  provider?: LocationProvider,
   intelligence?: IntelligenceLookup,
-  locate?: PanoramaLocator,
+  locate?: LocationLocator,
 ): Promise<LobbyMatchResponse> {
   return matchResponse(code, rawToken, db, provider, intelligence, locate);
 }
@@ -1193,9 +1193,9 @@ export async function requestLobbyContinue(
   code: string,
   rawToken: string,
   db: PrismaClient = prisma,
-  provider?: PanoramaProvider,
+  provider?: LocationProvider,
   intelligence?: IntelligenceLookup,
-  locate?: PanoramaLocator,
+  locate?: LocationLocator,
 ): Promise<LobbyMatchResponse> {
   let lobby = await loadMatchLobby(code, db);
   let member = memberForToken(lobby, rawToken);
@@ -1259,9 +1259,9 @@ export async function continueLobbyRoundReview(
   roundNumber: number,
   rawToken: string,
   db: PrismaClient = prisma,
-  provider?: PanoramaProvider,
+  provider?: LocationProvider,
   intelligence?: IntelligenceLookup,
-  locate?: PanoramaLocator,
+  locate?: LocationLocator,
 ): Promise<LobbyMatchResponse> {
   let lobby = await loadMatchLobby(code, db);
   let member = memberForToken(lobby, rawToken);
@@ -1387,9 +1387,9 @@ export async function unlockLobbyExtraData(
   roundNumber: number,
   rawToken: string,
   db: PrismaClient = prisma,
-  provider?: PanoramaProvider,
+  provider?: LocationProvider,
   intelligence?: IntelligenceLookup,
-  locate?: PanoramaLocator,
+  locate?: LocationLocator,
 ): Promise<LobbyMatchResponse> {
   const lobby = await loadMatchLobby(code, db);
   const member = memberForToken(lobby, rawToken);
@@ -1450,9 +1450,9 @@ export async function submitLobbyGuess(
   rawToken: string,
   body: LobbyGuessBody,
   db: PrismaClient = prisma,
-  provider?: PanoramaProvider,
+  provider?: LocationProvider,
   intelligence?: IntelligenceLookup,
-  locate?: PanoramaLocator,
+  locate?: LocationLocator,
 ): Promise<LobbyGuessResponse> {
   const lobby = await loadMatchLobby(code, db);
   const member = memberForToken(lobby, rawToken);
@@ -1636,9 +1636,9 @@ export async function finishLobbyRound(
   roundNumber: number,
   rawToken: string,
   db: PrismaClient = prisma,
-  provider?: PanoramaProvider,
+  provider?: LocationProvider,
   intelligence?: IntelligenceLookup,
-  locate?: PanoramaLocator,
+  locate?: LocationLocator,
 ): Promise<LobbyGuessResponse> {
   const lobby = await loadMatchLobby(code, db);
   const member = memberForToken(lobby, rawToken);
@@ -1763,7 +1763,7 @@ export async function getLobbyRoundIntelligence(
   rawToken: string,
   db: PrismaClient = prisma,
   intelligence?: IntelligenceLookup,
-  locate?: PanoramaLocator,
+  locate?: LocationLocator,
 ): Promise<GeographicIntelligence> {
   const lobby = await loadMatchLobby(code, db);
   const member = memberForToken(lobby, rawToken);

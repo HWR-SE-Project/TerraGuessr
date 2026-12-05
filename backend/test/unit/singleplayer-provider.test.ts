@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   catalogLocationLocator,
   catalogLocationProvider,
-  PanoramaError,
+  LocationError,
   ROAD_TARGETS,
 } from '../../src/modules/singleplayer/provider.js';
 import {
@@ -19,13 +19,13 @@ describe('catalog location provider', () => {
     expect(excluded).not.toContain(result.targetIndex);
     expect([result.lat, result.lon]).toEqual(ROAD_TARGETS[result.targetIndex]);
     expect(result.biome).toBe(LOCATION_CATALOG[result.targetIndex]!.biome);
-    expect(result.panoId).toBe(`loc:${result.targetIndex}`);
+    expect(result.locationId).toBe(`loc:${result.targetIndex}`);
   });
 
-  it('throws PanoramaError when every catalog target is excluded', async () => {
+  it('throws LocationError when every catalog target is excluded', async () => {
     const provider = catalogLocationProvider();
     const all = LOCATION_CATALOG.map((_, index) => index);
-    await expect(provider(all)).rejects.toBeInstanceOf(PanoramaError);
+    await expect(provider(all)).rejects.toBeInstanceOf(LocationError);
   });
 
   it('resolves catalog locations purely server-side without network calls', async () => {
@@ -35,7 +35,7 @@ describe('catalog location provider', () => {
       lat: expected.lat,
       lon: expected.lon,
     });
-    await expect(locate('unknown')).rejects.toBeInstanceOf(PanoramaError);
+    await expect(locate('unknown')).rejects.toBeInstanceOf(LocationError);
   });
 });
 

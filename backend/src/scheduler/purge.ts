@@ -8,7 +8,7 @@ import type { PrismaClient } from '@prisma/client';
 
 import {
   settleTimedOutLobbyRounds,
-  settleTimedOutStreetRounds,
+  settleTimedOutSoloRounds,
   type SettlementClient,
 } from '../domain/settlement.js';
 
@@ -23,22 +23,22 @@ export interface GamePurgeSummary {
 export type GamePurgeClient = Pick<PrismaClient, '$executeRaw'>;
 
 /**
- * Expired live sessions also contain round results (StreetRound and
+ * Expired live sessions also contain round results (SoloRound and
  * LobbyRound/lobby results). They must not outlive their session window just
  * because R18's archive is purged separately.
  */
 export interface SessionPurgeSummary {
   cutoff: Date;
-  settledStreetRounds: number;
+  settledSoloRounds: number;
   settledLobbyResults: number;
-  deletedStreetGames: number;
+  deletedSoloGames: number;
   deletedLobbies: number;
 }
 
 export type SessionPurgeClient = Pick<PrismaClient, '$executeRaw'> &
   SettlementClient;
 
-async function deleteExpiredStreetGamesBatched(
+async function deleteExpiredSoloGamesBatched(
   db: Pick<PrismaClient, '$executeRaw'>,
   now: Date,
 ): Promise<number> {
@@ -48,14 +48,14 @@ async function deleteExpiredStreetGamesBatched(
     batchSize = await db.$executeRaw`
       WITH expired AS (
         SELECT "id"
-        FROM "StreetGame"
+        FROM "SoloGame"
         WHERE "expiresAt" < ${now}
         ORDER BY "expiresAt"
         LIMIT ${PURGE_BATCH_SIZE}
         FOR UPDATE SKIP LOCKED
       )
-      DELETE FROM "StreetGame" USING expired
-      WHERE "StreetGame"."id" = expired."id"
+      DELETE FROM "SoloGame" USING expired
+      WHERE "SoloGame"."id" = expired."id"
     `;
     deleted += batchSize;
   } while (batchSize === PURGE_BATCH_SIZE);
@@ -88,19 +88,19 @@ async function deleteExpiredLobbiesBatched(
 
 /**
  * Settles any timed-out rounds on expired authenticated singleplayer sessions
- * before deleting expired `StreetGame` rows in bounded lock-safe batches (R08/R18).
+ * before deleting expired `SoloGame` rows in bounded lock-safe batches (R08/R18).
  */
-export async function purgeExpiredStreetGames(
+export async function purgeExpiredSoloGames(
   db: Pick<PrismaClient, '$executeRaw'> & SettlementClient,
   now: Date = new Date(),
-): Promise<{ settledStreetRounds: number; deletedStreetGames: number }> {
-  const settledStreetRounds = await settleTimedOutStreetRounds(db, now, {
+): Promise<{ settledSoloRounds: number; deletedSoloGames: number }> {
+  const settledSoloRounds = await settleTimedOutSoloRounds(db, now, {
     expiredGamesOnly: true,
   });
-  const deletedStreetGames = await deleteExpiredStreetGamesBatched(db, now);
+  const deletedSoloGames = await deleteExpiredSoloGamesBatched(db, now);
   return {
-    settledStreetRounds,
-    deletedStreetGames,
+    settledSoloRounds,
+    deletedSoloGames,
   };
 }
 
@@ -114,19 +114,19 @@ export async function purgeExpiredGameSessions(
   db: SessionPurgeClient,
   now: Date = new Date(),
 ): Promise<SessionPurgeSummary> {
-  const [settledStreetRounds, settledLobbyResults] = await Promise.all([
-    settleTimedOutStreetRounds(db, now, { expiredGamesOnly: true }),
+  const [settledSoloRounds, settledLobbyResults] = await Promise.all([
+    settleTimedOutSoloRounds(db, now, { expiredGamesOnly: true }),
     settleTimedOutLobbyRounds(db, now, { expiredLobbiesOnly: true }),
   ]);
-  const [deletedStreetGames, deletedLobbies] = await Promise.all([
-    deleteExpiredStreetGamesBatched(db, now),
+  const [deletedSoloGames, deletedLobbies] = await Promise.all([
+    deleteExpiredSoloGamesBatched(db, now),
     deleteExpiredLobbiesBatched(db, now),
   ]);
   return {
     cutoff: now,
-    settledStreetRounds,
+    settledSoloRounds,
     settledLobbyResults,
-    deletedStreetGames,
+    deletedSoloGames,
     deletedLobbies,
   };
 }

@@ -3,7 +3,7 @@
  *
  * Singleplayer and lobbies both upsert a `GameResult` row when a signed-in
  * player's round finalizes. The only differences are where the ids live
- * (`solo:<StreetRound.id>` vs `lobby:<LobbyRoundResult.id>`) and which
+ * (`solo:<SoloRound.id>` vs `lobby:<LobbyRoundResult.id>`) and which
  * session/match ids they carry, so a single function owns the upsert.
  */
 

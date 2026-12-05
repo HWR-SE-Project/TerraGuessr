@@ -159,7 +159,7 @@ export function startScheduler(
     'expired game session purge',
     async () => {
       const summary = await purgeGameSessions(db);
-      if (summary.deletedStreetGames + summary.deletedLobbies > 0) {
+      if (summary.deletedSoloGames + summary.deletedLobbies > 0) {
         log.info(summary, 'expired game session purge completed');
       }
     },

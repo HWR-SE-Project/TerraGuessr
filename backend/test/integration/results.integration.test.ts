@@ -181,7 +181,7 @@ describe('authenticated result history', () => {
   it('settles and archives an unattended timed-out authenticated solo round before session purge', async () => {
     const { user, cookie } = await signIn('Unattended Solo');
     const past = new Date(Date.now() - 60_000);
-    const game = await db.streetGame.create({
+    const game = await db.soloGame.create({
       data: {
         playerTokenHash: `tok-${Date.now()}-${Math.random()}`,
         ownerUserId: user.id,
@@ -190,7 +190,7 @@ describe('authenticated result history', () => {
         rounds: {
           create: {
             number: 1,
-            panoId: 'unattended-pano',
+            locationId: 'unattended-location',
             targetIndex: 0,
             targetLat: 51.5074,
             targetLon: -0.1278,
@@ -205,11 +205,11 @@ describe('authenticated result history', () => {
     });
 
     const summary = await purgeExpiredGameSessions(db, new Date());
-    expect(summary.settledStreetRounds).toBeGreaterThanOrEqual(1);
-    expect(summary.deletedStreetGames).toBeGreaterThanOrEqual(1);
+    expect(summary.settledSoloRounds).toBeGreaterThanOrEqual(1);
+    expect(summary.deletedSoloGames).toBeGreaterThanOrEqual(1);
 
     // Live session is gone, but the timed-out round was scored and durably archived.
-    expect(await db.streetGame.findUnique({ where: { id: game.id } })).toBeNull();
+    expect(await db.soloGame.findUnique({ where: { id: game.id } })).toBeNull();
     const archived = await db.gameResult.findUniqueOrThrow({
       where: { id: `solo:${game.rounds[0]!.id}` },
     });
@@ -236,7 +236,7 @@ describe('authenticated result history', () => {
     const future = new Date(Date.now() + 60 * 60_000);
 
     // 1) Disconnected solo round whose timer expired while session is still alive.
-    const soloGame = await db.streetGame.create({
+    const soloGame = await db.soloGame.create({
       data: {
         playerTokenHash: `tok-solo-${Date.now()}-${Math.random()}`,
         ownerUserId: p1.user.id,
@@ -245,7 +245,7 @@ describe('authenticated result history', () => {
         rounds: {
           create: {
             number: 1,
-            panoId: 'disconnected-solo-pano',
+            locationId: 'disconnected-solo-location',
             targetIndex: 1,
             targetLat: 48.8566,
             targetLon: 2.3522,
@@ -280,7 +280,7 @@ describe('authenticated result history', () => {
       data: {
         lobbyId: activeLobby.id,
         number: 1,
-        panoId: 'active-lobby-pano',
+        locationId: 'active-lobby-location',
         targetIndex: 0,
         targetLat: 51.5074,
         targetLon: -0.1278,
@@ -315,7 +315,7 @@ describe('authenticated result history', () => {
         rounds: {
           create: {
             number: 1,
-            panoId: 'expired-lobby-pano',
+            locationId: 'expired-lobby-location',
             targetIndex: 0,
             targetLat: 51.5074,
             targetLon: -0.1278,
@@ -346,7 +346,7 @@ describe('authenticated result history', () => {
       });
       expect(p2Archived).toMatchObject({ guessLat: null, guessLon: null, score: 0 });
     } finally {
-      await db.streetGame.deleteMany({ where: { id: soloGame.id } });
+      await db.soloGame.deleteMany({ where: { id: soloGame.id } });
       await db.lobby.deleteMany({ where: { id: { in: [activeLobby.id, expiredLobby.id] } } });
     }
   });
@@ -426,7 +426,7 @@ describe('authenticated result history', () => {
 
   it('enforces non-null GameResult.userId at the database level and skips archiving guest rounds', async () => {
     const past = new Date(Date.now() - 60_000);
-    const guestGame = await db.streetGame.create({
+    const guestGame = await db.soloGame.create({
       data: {
         playerTokenHash: `tok-guest-${Date.now()}-${Math.random()}`,
         ownerUserId: null,
@@ -435,7 +435,7 @@ describe('authenticated result history', () => {
         rounds: {
           create: {
             number: 1,
-            panoId: 'guest-expired-pano',
+            locationId: 'guest-expired-location',
             targetIndex: 0,
             targetLat: 51.5074,
             targetLon: -0.1278,
@@ -450,7 +450,7 @@ describe('authenticated result history', () => {
     });
 
     await purgeExpiredGameSessions(db, new Date());
-    expect(await db.streetGame.findUnique({ where: { id: guestGame.id } })).toBeNull();
+    expect(await db.soloGame.findUnique({ where: { id: guestGame.id } })).toBeNull();
     expect(
       await db.gameResult.findUnique({ where: { id: `solo:${guestGame.rounds[0]!.id}` } }),
     ).toBeNull();

@@ -42,7 +42,7 @@ model User {
   emailVerifications  EmailVerificationToken[]
   emailChangeRequests EmailChangeRequest[]
   preferences         UserPreference?
-  streetGames         StreetGame[]
+  soloGames           SoloGame[]
   lobbyMembers        LobbyMember[]
   gameResults         GameResult[]
 }
@@ -175,7 +175,7 @@ model LobbyRound {
   lobbyId        String
   lobby          Lobby               @relation(fields: [lobbyId], references: [id], onDelete: Cascade)
   number         Int
-  panoId                  String
+  locationId              String
   targetIndex             Int
   targetLat               Float
   targetLon               Float
@@ -255,7 +255,7 @@ model LobbyRoundMemberState {
   @@index([memberId])
 }
 
-// Street View is isolated from the existing weather game contracts.
+// Singleplayer session & round state.
 //
 // Session lifecycle: a row is Created at POST .../games with either a finite
 // `roundsTotal` (3..10, matching multiplayer) or `roundsTotal = null` for
@@ -264,27 +264,27 @@ model LobbyRoundMemberState {
 // next one, until either `roundsTotal` rounds are completed (finite mode) or
 // the player explicitly finalizes it (DELETE .../games/:id). Already-scored
 // rounds survive independently in GameResult for signed-in players (R18), while
-// DELETE removes the StreetGame row so `owned()` 404s forever after.
+// DELETE removes the SoloGame row so `owned()` 404s forever after.
 // Abandoned covers the same DELETE outcome via the 24h expiry sweep.
-model StreetGame {
-  id              String        @id @default(cuid())
+model SoloGame {
+  id              String      @id @default(cuid())
   playerTokenHash String
   // Captured once at creation; guests stay null (R18 archives only accounts).
   ownerUserId     String?
-  owner           User?         @relation(fields: [ownerUserId], references: [id], onDelete: SetNull)
-  difficulty      Difficulty    @default(medium) // R05
+  owner           User?       @relation(fields: [ownerUserId], references: [id], onDelete: SetNull)
+  difficulty      Difficulty  @default(medium) // R05
   // Null = endless mode (no round cap); 3..10 = fixed-length game matching multiplayer.
   roundsTotal     Int?
   expiresAt       DateTime
-  createdAt       DateTime      @default(now())
-  rounds          StreetRound[]
+  createdAt       DateTime    @default(now())
+  rounds          SoloRound[]
 
   // Prefetched next-round preparation record (R12/R13). One preparation
   // record per upcoming round number, sharing the 3-location weather budget
   // across background prefetch, revalidation, and foreground POST .../rounds.
   nextRoundNumber       Int?
   nextTargetIndex       Int?
-  nextPanoId            String?
+  nextLocationId        String?
   nextTargetLat         Float?
   nextTargetLon         Float?
   nextSceneJson         Json?
@@ -296,12 +296,12 @@ model StreetGame {
   @@index([ownerUserId])
 }
 
-model StreetRound {
+model SoloRound {
   id             String     @id @default(cuid())
   gameId         String
-  game           StreetGame @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  game           SoloGame   @relation(fields: [gameId], references: [id], onDelete: Cascade)
   number         Int
-  panoId                  String
+  locationId              String
   targetIndex             Int
   targetLat               Float
   targetLon               Float
@@ -324,23 +324,23 @@ model StreetRound {
   distanceKm     Float?
   score          Int?
   createdAt      DateTime   @default(now())
-  attempts       StreetRoundAttempt[]
+  attempts       SoloRoundAttempt[]
 
   @@unique([gameId, number])
   @@index([endsAt])
 }
 
 // R02: every submitted singleplayer guess, including non-final attempts.
-model StreetRoundAttempt {
-  id            String      @id @default(cuid())
+model SoloRoundAttempt {
+  id            String    @id @default(cuid())
   roundId       String
-  round         StreetRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  round         SoloRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
   attemptNumber Int
   guessLat      Float
   guessLon      Float
   distanceKm    Float
   score         Int
-  createdAt     DateTime    @default(now())
+  createdAt     DateTime  @default(now())
 
   @@unique([roundId, attemptNumber])
 }
@@ -348,8 +348,8 @@ model StreetRoundAttempt {
 // Durable archive of a completed round for a signed-in player (R18). Guest
 // rounds are intentionally not archived because the requirement ties retention
 // to the player's account. `id` is a deterministic dedupe key:
-//   solo:<StreetRound.id> | lobby:<LobbyRoundResult.id>
-// Deliberately has NO relation/cascade to StreetGame, StreetRound, Lobby, or
+//   solo:<SoloRound.id> | lobby:<LobbyRoundResult.id>
+// Deliberately has NO relation/cascade to SoloGame, SoloRound, Lobby, or
 // LobbyMember: session/lobby cleanup must never delete retained history.
 // Deleting a user account immediately cascades their GameResult rows, while
 // active accounts' rows are automatically purged after 6 months (scheduler/purge.ts).
@@ -360,7 +360,7 @@ model GameResult {
   user                 User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   mode                 GameMode
   difficulty           Difficulty
-  sessionId            String // StreetGame.id or Lobby.id, no FK by design
+  sessionId            String // SoloGame.id or Lobby.id, no FK by design
   matchId              String // groups rounds of one game; rotates on lobby rematch
   roundNumber          Int
   actualLat            Float

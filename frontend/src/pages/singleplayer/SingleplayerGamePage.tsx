@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import type { Difficulty, GuessInput, StreetResult, StreetRound } from '../../lib/contracts'
+import type { Difficulty, GuessInput, SoloResult, SoloRound } from '../../lib/contracts'
 import { api } from '../../services'
 import { consumeInitialGameSession, setGameCredentials, useGameCredentials } from '../../state/game'
 import { RoundResultDetails } from '../../components/game/RoundResultDetails'
@@ -32,10 +32,10 @@ export function SingleplayerGamePage() {
   const [roundsTotal, setRoundsTotal] = useState<number | null>(
     () => preloadedSession?.roundsTotal ?? null,
   )
-  const [round, setRound] = useState<StreetRound | null>(
+  const [round, setRound] = useState<SoloRound | null>(
     () => preloadedSession?.activeRound ?? null,
   )
-  const [results, setResults] = useState<StreetResult[]>(
+  const [results, setResults] = useState<SoloResult[]>(
     () => preloadedSession?.results ?? [],
   )
   const [expiredRoundId, setExpiredRoundId] = useState<string | null>(null)
@@ -365,7 +365,7 @@ function RoundResult({
   starting,
 }: {
   open: boolean
-  result: StreetResult | null
+  result: SoloResult | null
   totalScore: number
   roundNumber: number
   roundsTotal: number | null
@@ -416,7 +416,7 @@ function SessionSummary({
   onHome,
 }: {
   totalScore: number
-  results: StreetResult[]
+  results: SoloResult[]
   roundsTotal: number | null
   restarting: boolean
   onPlayAgain: () => void

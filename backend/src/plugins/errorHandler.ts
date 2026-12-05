@@ -57,7 +57,7 @@ function resolveError(error: FastifyError): ResolvedError {
   }
 
   // Deliberate domain errors (`AppError` subclasses such as AuthError,
-  // PanoramaError, LobbyConflictError) own their HTTP status, stable code,
+  // LocationError, LobbyConflictError) own their HTTP status, stable code,
   // and user-safe message (including actionable 503 messages per R13).
   if (error instanceof AppError) {
     const statusCode = error.statusCode;

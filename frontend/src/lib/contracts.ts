@@ -118,7 +118,7 @@ export interface RoundScene {
 
 // --- Singleplayer -----------------------------------------------------------
 
-export interface StreetRound {
+export interface SoloRound {
   id: string
   number: number
   scene: RoundScene
@@ -136,7 +136,7 @@ export interface StreetRound {
   extraData: AdditionalDataAccess
 }
 
-export interface StreetResult {
+export interface SoloResult {
   roundId: string
   number: number
   guess: LatLon | null
@@ -148,29 +148,29 @@ export interface StreetResult {
   attempts?: EvaluatedAttempt[]
 }
 
-export interface StreetGuessResponse {
+export interface SoloGuessResponse {
   finalized: boolean
   attemptsRemaining: number
-  result?: StreetResult
+  result?: SoloResult
 }
 
-export interface StreetSession {
+export interface SoloSession {
   id: string
   difficulty: Difficulty
   roundsTotal?: number | null
   completed?: boolean
   totalScore: number
-  activeRound: StreetRound | null
-  results: StreetResult[]
+  activeRound: SoloRound | null
+  results: SoloResult[]
 }
 
-export interface StreetCredentials {
+export interface SoloCredentials {
   id: string
   playerToken: string
 }
 
-export interface StreetGameStartResponse extends StreetCredentials {
-  session?: StreetSession
+export interface SoloGameStartResponse extends SoloCredentials {
+  session?: SoloSession
 }
 
 // --- Lobbies ----------------------------------------------------------------

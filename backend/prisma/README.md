@@ -25,7 +25,7 @@ the sandbox — they require a live database.
   `AuthSession`, `PasswordResetToken`, `EmailVerificationToken`,
   `EmailChangeRequest`, `UserPreference`, `Lobby`, `LobbyMember`, `LobbyRound`,
   `LobbyRoundAttempt`, `LobbyRoundResult`, `LobbyRoundMemberState`,
-  `StreetGame`, `StreetRound`, `StreetRoundAttempt`, `GameResult`.
+  `SoloGame`, `SoloRound`, `SoloRoundAttempt`, `GameResult`.
 
 Account migration `20261115150000_user_auth` is additive. Existing games keep their
 anonymous player-token hashes and receive a nullable `ownerUserId`; account deletion

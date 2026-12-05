@@ -9,17 +9,17 @@ import type {
   GeographicIntelligence,
   GuessInput,
   LatLon,
-  StreetCredentials,
-  StreetGuessResponse,
-  StreetResult,
-  StreetRound,
-  StreetSession,
+  SoloCredentials,
+  SoloGuessResponse,
+  SoloResult,
+  SoloRound,
+  SoloSession,
 } from '../../lib/contracts'
 import { LOCATIONS, locationById, mockWeather, randomLocation } from './data'
 import { haversineKm, mockGameRules, scoreForDistance } from './gameRules'
 import { MAX_ROUNDS_TOTAL, MIN_ROUNDS_TOTAL } from '../../lib/rounds'
 import { games } from './db'
-import type { MockGame, MockRound, MockStreetResult } from './db'
+import type { MockGame, MockRound, MockSoloResult } from './db'
 
 const delay = <T>(value: T, ms = 220): Promise<T> =>
   new Promise((resolve) => setTimeout(() => resolve(value), ms))
@@ -47,7 +47,7 @@ function resolveMockChoice(choice: GuessInput): LatLon {
   return { lat: choice.lat, lon: choice.lon }
 }
 
-function toRound(game: MockGame, round: MockRound): StreetRound {
+function toRound(game: MockGame, round: MockRound): SoloRound {
   const rules = mockGameRules(game.difficulty)
   const extraData: AdditionalDataAccess =
     rules.extraData.mode === 'free'
@@ -89,7 +89,7 @@ function toRound(game: MockGame, round: MockRound): StreetRound {
   }
 }
 
-function toResult(result: MockStreetResult): StreetResult {
+function toResult(result: MockSoloResult): SoloResult {
   return {
     roundId: result.roundId,
     number: result.number,
@@ -129,7 +129,7 @@ export const singleplayerMock = {
     return undefined
   },
 
-  async create(difficulty: Difficulty = 'medium', roundsTotal: number | null = null): Promise<StreetCredentials> {
+  async create(difficulty: Difficulty = 'medium', roundsTotal: number | null = null): Promise<SoloCredentials> {
     if (
       roundsTotal !== null &&
       (!Number.isInteger(roundsTotal) || roundsTotal < MIN_ROUNDS_TOTAL || roundsTotal > MAX_ROUNDS_TOTAL)
@@ -155,7 +155,7 @@ export const singleplayerMock = {
     return delay({ id, playerToken: game.playerToken })
   },
 
-  async session(credentials: StreetCredentials): Promise<StreetSession> {
+  async session(credentials: SoloCredentials): Promise<SoloSession> {
     const game = requireGame(credentials.id)
     const completed =
       game.roundsTotal !== null && game.activeRound === null && game.results.length >= game.roundsTotal
@@ -170,7 +170,7 @@ export const singleplayerMock = {
     })
   },
 
-  async next(credentials: StreetCredentials): Promise<StreetRound> {
+  async next(credentials: SoloCredentials): Promise<SoloRound> {
     const game = requireGame(credentials.id)
     if (game.activeRound) return delay(toRound(game, game.activeRound))
     if (game.roundsTotal !== null && game.roundsPlayed >= game.roundsTotal) {
@@ -202,7 +202,7 @@ export const singleplayerMock = {
     return delay(toRound(game, round))
   },
 
-  async intelligence(credentials: StreetCredentials, roundId: string, _signal?: AbortSignal): Promise<GeographicIntelligence> {
+  async intelligence(credentials: SoloCredentials, roundId: string, _signal?: AbortSignal): Promise<GeographicIntelligence> {
     const game = requireGame(credentials.id)
     const round = requireRound(game, roundId)
     const location = locationById(round.locationId)
@@ -221,14 +221,14 @@ export const singleplayerMock = {
     })
   },
 
-  async selection(credentials: StreetCredentials, roundId: string, choice: GuessInput): Promise<void> {
+  async selection(credentials: SoloCredentials, roundId: string, choice: GuessInput): Promise<void> {
     const game = requireGame(credentials.id)
     const round = requireRound(game, roundId)
     round.guess = resolveMockChoice(choice)
     return delay(undefined, 80)
   },
 
-  async unlock(credentials: StreetCredentials, roundId: string): Promise<StreetRound> {
+  async unlock(credentials: SoloCredentials, roundId: string): Promise<SoloRound> {
     const game = requireGame(credentials.id)
     const round = requireRound(game, roundId)
     round.extraDataUnlocked = true
@@ -243,7 +243,7 @@ export const singleplayerMock = {
     return delay(toRound(game, round))
   },
 
-  async retry(credentials: StreetCredentials, roundId: string): Promise<StreetRound> {
+  async retry(credentials: SoloCredentials, roundId: string): Promise<SoloRound> {
     const game = requireGame(credentials.id)
     const round = requireRound(game, roundId)
     round.attemptsUsed = 0
@@ -256,7 +256,7 @@ export const singleplayerMock = {
     return delay(toRound(game, round))
   },
 
-  async guess(credentials: StreetCredentials, roundId: string, choice: GuessInput, final = false): Promise<StreetGuessResponse> {
+  async guess(credentials: SoloCredentials, roundId: string, choice: GuessInput, final = false): Promise<SoloGuessResponse> {
     const game = requireGame(credentials.id)
     const round = requireRound(game, roundId)
     if (round.result) return delay({ finalized: true, attemptsRemaining: 0, result: toResult(round.result) })
@@ -278,7 +278,7 @@ export const singleplayerMock = {
         return winner
       }, null)!
       const score = Math.max(0, best.score - round.extraDataPointsSpent)
-      const result: MockStreetResult = {
+      const result: MockSoloResult = {
         roundId: round.id,
         number: round.number,
         guess: { lat: best.point.lat, lon: best.point.lon },
@@ -305,7 +305,7 @@ export const singleplayerMock = {
     })
   },
 
-  async finish(credentials: StreetCredentials, roundId: string): Promise<StreetGuessResponse> {
+  async finish(credentials: SoloCredentials, roundId: string): Promise<SoloGuessResponse> {
     const game = requireGame(credentials.id)
     const round = requireRound(game, roundId)
     if (round.result) {
@@ -327,7 +327,7 @@ export const singleplayerMock = {
       return winner
     }, null)!
     const score = Math.max(0, best.score - round.extraDataPointsSpent)
-    const result: MockStreetResult = {
+    const result: MockSoloResult = {
       roundId: round.id,
       number: round.number,
       guess: { lat: best.point.lat, lon: best.point.lon },
@@ -348,7 +348,7 @@ export const singleplayerMock = {
     })
   },
 
-  async end(credentials: StreetCredentials): Promise<void> {
+  async end(credentials: SoloCredentials): Promise<void> {
     const game = games.get(credentials.id)
     if (!game) return delay(undefined)
     games.delete(credentials.id)

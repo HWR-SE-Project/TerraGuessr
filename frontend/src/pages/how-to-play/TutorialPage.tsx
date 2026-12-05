@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import type { GuessInput, LatLon, StreetResult } from '../../lib/contracts'
+import type { GuessInput, LatLon, SoloResult } from '../../lib/contracts'
 import { formatDistance, formatScore } from '../../lib/format'
 import { markTutorialSeen } from '../../components/tutorial/Tutorial'
 import { RoundStage } from '../../components/game/RoundStage'
@@ -47,7 +47,7 @@ export function TutorialPage() {
   const [coachIndex, setCoachIndex] = useState(0)
   const [coachOpen, setCoachOpen] = useState(true)
   const [progress, setProgress] = useState<RoundProgress>(() => initialProgress(0))
-  const [results, setResults] = useState<StreetResult[]>([])
+  const [results, setResults] = useState<SoloResult[]>([])
   const [exitOpen, setExitOpen] = useState(false)
 
   useEffect(() => {

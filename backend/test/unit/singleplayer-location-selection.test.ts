@@ -4,17 +4,17 @@ import {
   selectValidatedTarget,
   nextExclusions,
 } from '../../src/modules/singleplayer/locationSelection.js';
-import { isValidStreetWeather } from '../../src/modules/intelligence/validate.js';
-import { PanoramaError } from '../../src/modules/singleplayer/providerErrors.js';
+import { isValidRoundWeather } from '../../src/modules/intelligence/validate.js';
+import { LocationError } from '../../src/modules/singleplayer/providerErrors.js';
 import {
   ROAD_TARGETS,
-  type PanoramaTarget,
+  type LocationTarget,
 } from '../../src/modules/singleplayer/provider.js';
 import type { GeographicIntelligence } from '../../src/modules/intelligence/contract.js';
 
-function target(index: number): PanoramaTarget {
+function target(index: number): LocationTarget {
   return {
-    panoId: `pano-${index}`,
+    locationId: `loc-${index}`,
     targetIndex: index,
     lat: index,
     lon: index,
@@ -53,35 +53,35 @@ const noWeather: GeographicIntelligence = { ...withWeather(), weather: null };
 describe('weather payload validation', () => {
   it('requires a valid model timestamp within the display limit', () => {
     const now = Date.parse('2026-11-20T14:00:00Z');
-    expect(isValidStreetWeather(withWeather({ modelTime: '2026-11-20T12:00:00Z' }).weather, now)).toBe(true);
-    expect(isValidStreetWeather(withWeather({ modelTime: '2026-11-20T11:59:59Z' }).weather, now)).toBe(false);
-    expect(isValidStreetWeather(withWeather({ modelTime: null }).weather, now)).toBe(false);
+    expect(isValidRoundWeather(withWeather({ modelTime: '2026-11-20T12:00:00Z' }).weather, now)).toBe(true);
+    expect(isValidRoundWeather(withWeather({ modelTime: '2026-11-20T11:59:59Z' }).weather, now)).toBe(false);
+    expect(isValidRoundWeather(withWeather({ modelTime: null }).weather, now)).toBe(false);
   });
 
   it('rejects a null weather payload', () => {
-    expect(isValidStreetWeather(null)).toBe(false);
+    expect(isValidRoundWeather(null)).toBe(false);
   });
   it('accepts all four mandatory fields present and finite', () => {
-    expect(isValidStreetWeather(withWeather().weather)).toBe(true);
+    expect(isValidRoundWeather(withWeather().weather)).toBe(true);
   });
   it('rejects a missing mandatory field', () => {
-    expect(isValidStreetWeather(withWeather({ temperatureC: null }).weather)).toBe(
+    expect(isValidRoundWeather(withWeather({ temperatureC: null }).weather)).toBe(
       false,
     );
   });
   it('rejects a non-finite mandatory field', () => {
     expect(
-      isValidStreetWeather(withWeather({ windSpeedKmh: Number.NaN }).weather),
+      isValidRoundWeather(withWeather({ windSpeedKmh: Number.NaN }).weather),
     ).toBe(false);
     expect(
-      isValidStreetWeather(
+      isValidRoundWeather(
         withWeather({ humidityPct: Number.POSITIVE_INFINITY }).weather,
       ),
     ).toBe(false);
   });
   it('ignores optional fields being unavailable', () => {
     expect(
-      isValidStreetWeather(
+      isValidRoundWeather(
         withWeather({ pressureHpa: null, windDirectionDeg: null }).weather,
       ),
     ).toBe(true);
@@ -134,7 +134,7 @@ describe('target selection with weather validation and fallback', () => {
     const intelligence = vi.fn(async () => noWeather);
     await expect(
       selectValidatedTarget([10, 11], provider, intelligence, { maxAttempts: 2 }),
-    ).rejects.toBeInstanceOf(PanoramaError);
+    ).rejects.toBeInstanceOf(LocationError);
     expect(provider).toHaveBeenCalledTimes(2);
     expect(provider.mock.calls[0]![0]).toEqual([10, 11]);
     expect(provider.mock.calls[1]![0]).toEqual([10, 11, 2]);
@@ -215,8 +215,8 @@ describe('location exclusion handling when the endless-mode pool is exhausted', 
       const candidates = ROAD_TARGETS.map((_, i) => i).filter(
         (i) => !used.includes(i),
       );
-      if (!candidates.length) throw new PanoramaError('Pool exhausted.');
-      return { panoId: `pano-${candidates[0]}`, targetIndex: candidates[0]!, lat: 0, lon: 0 };
+      if (!candidates.length) throw new LocationError('Pool exhausted.');
+      return { locationId: `loc-${candidates[0]}`, targetIndex: candidates[0]!, lat: 0, lon: 0 };
     });
     const intelligence = vi.fn(async () => withWeather());
     await expect(

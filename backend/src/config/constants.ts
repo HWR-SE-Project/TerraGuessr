@@ -18,8 +18,8 @@ export const MAX_WEATHER_LOCATION_ATTEMPTS = 3;
  */
 export const MIN_TARGET_SEPARATION_FROM_RECENT_KM = 400;
 
-/** Street View session TTL: a game expires 24h after creation (endless mode). */
-export const STREET_GAME_TTL_MS = 24 * 60 * 60 * 1000;
+/** Singleplayer session TTL: a solo game expires 24h after creation. */
+export const SOLO_GAME_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** Shared finite round-count bounds used by both multiplayer lobbies and singleplayer games. */
 export const MIN_ROUNDS_TOTAL = 3;

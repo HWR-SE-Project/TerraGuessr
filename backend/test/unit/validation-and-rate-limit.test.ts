@@ -172,7 +172,7 @@ describe('Strict JSON body validation (coerceTypes: false on body, kept on param
   it('validates POST /api/singleplayer/games body schema and rejects null coords on PUT selection', async () => {
     const create = vi.fn().mockResolvedValue({ id: 'game-1' });
     const db = {
-      streetGame: { create, findUnique: vi.fn().mockResolvedValue(null) },
+      soloGame: { create, findUnique: vi.fn().mockResolvedValue(null) },
     } as unknown as PrismaClient;
     const app = Fastify({
       logger: { level: 'silent' },
