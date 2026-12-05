@@ -132,7 +132,7 @@ describe('MET Norway intelligence provider boundary', () => {
       expect(url).toContain('api.met.no/weatherapi/locationforecast/2.0/complete');
       expect(url).toContain('lat=59.9139');
       expect(url).toContain('lon=10.7522');
-      expect((init?.headers as Record<string, string>)['User-Agent']).toContain('TerraGuessr');
+      expect((init?.headers as Record<string, string> | undefined)?.['User-Agent']).toContain('TerraGuessr');
       return metNoResponse('2026-11-19T12:00:00Z', {
         expiresHeader: 'Thu, 19 Nov 2026 12:35:00 GMT',
       });
