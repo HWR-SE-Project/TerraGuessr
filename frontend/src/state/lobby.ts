@@ -13,16 +13,27 @@ export interface LobbySession {
 
 const KEY = 'terraguessr.lobby.session.v1'
 
-const store = createStore<LobbySession | null>(readStored())
-
-function readStored(): LobbySession | null {
-  try {
-    const raw = localStorage.getItem(KEY)
-    return raw ? (JSON.parse(raw) as LobbySession) : null
-  } catch {
-    return null
+function parseLobbySession(raw: string): LobbySession | null | undefined {
+  const parsed: unknown = JSON.parse(raw)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+  const record = parsed as Record<string, unknown>
+  if (
+    typeof record.code !== 'string' ||
+    typeof record.token !== 'string' ||
+    typeof record.isHost !== 'boolean'
+  ) {
+    return undefined
   }
+  return { code: record.code, token: record.token, isHost: record.isHost }
 }
+
+const store = createStore<LobbySession | null>(null, {
+  persist: {
+    key: KEY,
+    deserialize: parseLobbySession,
+    syncTabs: true,
+  },
+})
 
 export function useLobbySession(): LobbySession | null {
   return useStore(store)
@@ -30,20 +41,10 @@ export function useLobbySession(): LobbySession | null {
 
 export function setLobbySession(session: LobbySession): void {
   store.set(session)
-  try {
-    localStorage.setItem(KEY, JSON.stringify(session))
-  } catch {
-    /* ignore */
-  }
 }
 
 export function clearLobbySession(session?: LobbySession): boolean {
   if (session && store.get() !== session) return false
   store.set(null)
-  try {
-    localStorage.removeItem(KEY)
-  } catch {
-    /* ignore */
-  }
   return true
 }
