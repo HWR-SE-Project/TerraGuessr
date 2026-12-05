@@ -3,14 +3,19 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from '../../services'
+import { clearGameCredentials } from '../../state/game'
 import { SingleplayerPage } from './SingleplayerPage'
 
 beforeEach(() => {
   localStorage.clear()
+  sessionStorage.clear()
+  clearGameCredentials()
 })
 
 afterEach(() => {
   cleanup()
+  sessionStorage.clear()
+  clearGameCredentials()
   vi.restoreAllMocks()
 })
 

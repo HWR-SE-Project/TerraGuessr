@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import type { Difficulty, GuessInput, SoloResult, SoloRound } from '../../lib/contracts'
-import { api } from '../../services'
+import { api, ApiError } from '../../services'
 import { consumeInitialGameSession, setGameCredentials, useGameCredentials } from '../../state/game'
 import { RoundResultDetails } from '../../components/game/RoundResultDetails'
 import { RoundStage } from '../../components/game/RoundStage'
@@ -12,6 +12,13 @@ import { Icon } from '../../components/ui/Icon'
 import { formatDistance, formatScore } from '../../lib/format'
 
 type Phase = 'loading' | 'playing' | 'result' | 'summary' | 'error'
+
+function isInvalidSessionError(cause: unknown): boolean {
+  return (
+    cause instanceof ApiError &&
+    (cause.status === 401 || cause.status === 403 || cause.status === 404 || cause.status === 410)
+  )
+}
 
 export function SingleplayerGamePage() {
   const navigate = useNavigate()
@@ -43,9 +50,28 @@ export function SingleplayerGamePage() {
   const [slowLoading, setSlowLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [exitOpen, setExitOpen] = useState(false)
+  const [reloadAttempt, setReloadAttempt] = useState(0)
   const ended = useRef(false)
+  const resultsCountRef = useRef(results.length)
   const totalScore = results.reduce((sum, result) => sum + result.score, 0)
   const isSessionComplete = roundsTotal !== null && results.length >= roundsTotal
+
+  useEffect(() => {
+    resultsCountRef.current = results.length
+  }, [results.length])
+
+  const handleInvalidSession = useCallback(() => {
+    setExpiredRoundId(null)
+    setError(null)
+    if (resultsCountRef.current > 0) {
+      ended.current = true
+      setPhase('summary')
+      setGameCredentials(null)
+    } else {
+      setGameCredentials(null)
+      navigate('/singleplayer', { replace: true })
+    }
+  }, [navigate])
 
   const loadIntelligence = useCallback((id: string, signal?: AbortSignal) => {
     if (!credentials) return Promise.reject(new Error('The game session has ended.'))
@@ -62,12 +88,16 @@ export function SingleplayerGamePage() {
       setExpiredRoundId(null)
       setPhase('playing')
     } catch (cause) {
+      if (isInvalidSessionError(cause)) {
+        handleInvalidSession()
+        return
+      }
       setError(cause instanceof Error ? cause.message : 'Could not start the round.')
       setPhase('error')
     } finally {
       setSubmitting(false)
     }
-  }, [credentials])
+  }, [credentials, handleInvalidSession])
 
   useEffect(() => {
     if (phase !== 'loading') return
@@ -84,15 +114,19 @@ export function SingleplayerGamePage() {
       return
     }
     let active = true
+    setPhase('loading')
+    setError(null)
     void (async () => {
       try {
         const session = await api.singleplayer.session(credentials)
         if (!active) return
+        hydratedGameId.current = credentials.id
         const sessionRoundsTotal = session.roundsTotal ?? null
         const sessionCompleted =
           session.completed ?? (sessionRoundsTotal !== null && session.results.length >= sessionRoundsTotal)
         setDifficulty(session.difficulty)
         setRoundsTotal(sessionRoundsTotal)
+        resultsCountRef.current = session.results.length
         setResults(session.results)
         if (session.activeRound) {
           setRound(session.activeRound)
@@ -112,6 +146,10 @@ export function SingleplayerGamePage() {
         }
       } catch (cause) {
         if (!active) return
+        if (isInvalidSessionError(cause)) {
+          handleInvalidSession()
+          return
+        }
         setError(cause instanceof Error ? cause.message : 'Could not load the game.')
         setPhase('error')
       }
@@ -119,7 +157,7 @@ export function SingleplayerGamePage() {
     return () => {
       active = false
     }
-  }, [credentials, navigate, startRound])
+  }, [credentials, handleInvalidSession, navigate, reloadAttempt, startRound])
 
   useEffect(() => {
     if (!credentials || !expiredRoundId || phase !== 'playing') return
@@ -139,6 +177,10 @@ export function SingleplayerGamePage() {
         }
       } catch (cause) {
         if (!active) return
+        if (isInvalidSessionError(cause)) {
+          handleInvalidSession()
+          return
+        }
         setError(cause instanceof Error ? cause.message : 'Could not load the round result.')
       }
       retry = window.setTimeout(refreshResult, 1000)
@@ -149,11 +191,20 @@ export function SingleplayerGamePage() {
       active = false
       window.clearTimeout(retry)
     }
-  }, [credentials, expiredRoundId, phase])
+  }, [credentials, expiredRoundId, handleInvalidSession, phase])
 
   async function submit(choice: GuessInput, final: boolean) {
     if (!credentials || !round) return
-    const response = await api.singleplayer.guess(credentials, round.id, choice, final)
+    let response
+    try {
+      response = await api.singleplayer.guess(credentials, round.id, choice, final)
+    } catch (cause) {
+      if (isInvalidSessionError(cause)) {
+        handleInvalidSession()
+        return
+      }
+      throw cause
+    }
     if (ended.current) return
     if (response.result) {
       const result = response.result
@@ -177,7 +228,16 @@ export function SingleplayerGamePage() {
 
   async function finish() {
     if (!credentials || !round) return
-    const response = await api.singleplayer.finish(credentials, round.id)
+    let response
+    try {
+      response = await api.singleplayer.finish(credentials, round.id)
+    } catch (cause) {
+      if (isInvalidSessionError(cause)) {
+        handleInvalidSession()
+        return
+      }
+      throw cause
+    }
     if (ended.current) return
     if (response.result) {
       const result = response.result
@@ -188,7 +248,16 @@ export function SingleplayerGamePage() {
 
   async function unlock() {
     if (!credentials || !round) return
-    const updated = await api.singleplayer.unlock(credentials, round.id)
+    let updated
+    try {
+      updated = await api.singleplayer.unlock(credentials, round.id)
+    } catch (cause) {
+      if (isInvalidSessionError(cause)) {
+        handleInvalidSession()
+        return
+      }
+      throw cause
+    }
     setRound((current) => current?.id === round.id ? updated : current)
   }
 
@@ -220,12 +289,14 @@ export function SingleplayerGamePage() {
         hydratedGameId.current = created.id
         setDifficulty(created.session.difficulty)
         setRoundsTotal(created.session.roundsTotal ?? null)
+        resultsCountRef.current = created.session.results.length
         setResults(created.session.results)
         setRound(created.session.activeRound)
         setPhase('playing')
         setGameCredentials({ id: created.id, playerToken: created.playerToken })
       } else {
         hydratedGameId.current = null
+        resultsCountRef.current = 0
         setResults([])
         setRound(null)
         setPhase('loading')
@@ -288,10 +359,16 @@ export function SingleplayerGamePage() {
           message={error ?? 'Could not start the round.'}
           hasCompletedRounds={results.length > 0}
           retrying={submitting}
-          onRetry={() => void startRound()}
+          onRetry={() => {
+            if (credentials && hydratedGameId.current !== credentials.id) {
+              setReloadAttempt((attempt) => attempt + 1)
+            } else {
+              void startRound()
+            }
+          }}
           onViewSummary={() => {
             setError(null)
-            setPhase('summary')
+            void endSession()
           }}
           onBack={() => void exitToSetup()}
         />

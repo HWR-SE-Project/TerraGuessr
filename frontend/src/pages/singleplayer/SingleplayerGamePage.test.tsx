@@ -1,14 +1,17 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api } from '../../services'
+import { api, ApiError } from '../../services'
 import { setGameCredentials } from '../../state/game'
 import { SingleplayerGamePage } from './SingleplayerGamePage'
+
+const SOLO_KEY = 'terraguessr.solo.session.v1'
 
 afterEach(() => {
   cleanup()
   setGameCredentials(null)
+  sessionStorage.clear()
   vi.restoreAllMocks()
 })
 
@@ -116,6 +119,7 @@ describe('SingleplayerGamePage start failures', () => {
       ],
     })
     vi.spyOn(api.singleplayer, 'next').mockRejectedValueOnce(new Error('Temporary error'))
+    vi.spyOn(api.singleplayer, 'end').mockResolvedValue(undefined)
 
     render(
       <MemoryRouter>
@@ -133,6 +137,7 @@ describe('SingleplayerGamePage start failures', () => {
     expect(backHome.compareDocumentPosition(breakdown) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(breakdown).toHaveTextContent('Round 1')
     expect(breakdown).toHaveTextContent('Round 2')
+    expect(sessionStorage.getItem(SOLO_KEY)).toBeNull()
   })
 })
 
@@ -253,9 +258,16 @@ describe('SingleplayerGamePage finite round sessions', () => {
     expect(await screen.findByRole('heading', { name: 'Well explored!' })).toBeInTheDocument()
     expect(screen.getByText('You completed all 3 rounds.')).toBeInTheDocument()
     expect(screen.getByText('3 / 3')).toBeInTheDocument()
+    expect(sessionStorage.getItem(SOLO_KEY)).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Play again' }))
     expect(createSpy).toHaveBeenCalledWith('easy', 3)
+    await waitFor(() => {
+      expect(JSON.parse(sessionStorage.getItem(SOLO_KEY)!)).toEqual({
+        id: 'game-finite-2',
+        playerToken: 'token-finite-2',
+      })
+    })
   })
 
   it('automatically transitions to the summary when loading an already-completed finite session', async () => {
@@ -469,5 +481,166 @@ describe('SingleplayerGamePage finite round sessions', () => {
     const resultDialog = await screen.findByRole('dialog', { name: 'Round 1 result' })
     expect(resultDialog).toHaveTextContent('London')
     expect(resultDialog).toHaveTextContent('5,000')
+  })
+})
+
+describe('SingleplayerGamePage reload resume and stale session cleanup', () => {
+  it('resumes an active mid-round game from persisted credentials when initialSession is absent', async () => {
+    setGameCredentials({ id: 'game-resume', playerToken: 'token-resume' })
+    expect(JSON.parse(sessionStorage.getItem(SOLO_KEY)!)).toEqual({
+      id: 'game-resume',
+      playerToken: 'token-resume',
+    })
+
+    const sessionSpy = vi.spyOn(api.singleplayer, 'session').mockResolvedValue({
+      id: 'game-resume',
+      difficulty: 'easy',
+      roundsTotal: 5,
+      completed: false,
+      totalScore: 4200,
+      activeRound: {
+        id: 'round-2',
+        number: 2,
+        scene: {
+          biome: 'coast',
+          weather: 'clear',
+          lighting: 'day',
+          temperatureBand: 'warm',
+          windBand: 'breezy',
+          seed: 303,
+        },
+        startedAt: new Date(Date.now() - 30_000).toISOString(),
+        endsAt: new Date(Date.now() + 390_000).toISOString(),
+        attemptsUsed: 1,
+        attemptsTotal: 3,
+        rules: {
+          timeLimitSeconds: 420,
+          attemptsPerRound: 3,
+          selectionMode: 'list',
+          countryBorders: true,
+          extraData: { mode: 'free' },
+        },
+        selection: null,
+        selectedCandidateId: null,
+        submittedGuesses: [],
+        submittedCandidateIds: ['c1'],
+        candidates: [
+          { id: 'c1', name: 'London', region: 'EUROPE', lat: 51.5074, lon: -0.1278 },
+          { id: 'c2', name: 'Paris', region: 'EUROPE', lat: 48.8566, lon: 2.3522 },
+        ],
+        extraData: { mode: 'immediate', cost: null, availableAt: null, unlocked: true, pointsSpent: 0 },
+      },
+      results: [
+        {
+          roundId: 'round-1',
+          number: 1,
+          guess: { lat: 48.85, lon: 2.35 },
+          actual: { lat: 48.85, lon: 2.35 },
+          distanceKm: 120,
+          score: 4200,
+        },
+      ],
+    })
+    const nextSpy = vi.spyOn(api.singleplayer, 'next')
+    vi.spyOn(api.singleplayer, 'intelligence').mockResolvedValue({
+      fetchedAt: new Date().toISOString(),
+      cached: true,
+      weather: {
+        modelTime: new Date().toISOString(),
+        temperatureC: 19,
+        condition: 'Clear sky',
+        windSpeedKmh: 12,
+        windDirectionDeg: 180,
+        humidityPct: 55,
+        pressureHpa: 1015,
+        precipitationMm: 0,
+        precipitationIntervalMinutes: 15,
+      },
+      environment: { elevationM: 15, reliefM: 8, terrain: 'Low relief', biome: null, vegetation: null },
+      climate: null,
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/singleplayer/play']}>
+        <Routes>
+          <Route path="/singleplayer/play" element={<SingleplayerGamePage />} />
+          <Route path="/singleplayer" element={<div>Setup screen</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText(/Round 2/)).toBeInTheDocument()
+    expect(screen.getByText('/ 5')).toBeInTheDocument()
+    expect(screen.getByText('4,200')).toBeInTheDocument()
+    // Prior submitted attempt is preserved so Final submit is enabled without a second pick.
+    expect(screen.getByRole('button', { name: 'Final submit' })).toBeEnabled()
+    expect(sessionSpy).toHaveBeenCalledWith({ id: 'game-resume', playerToken: 'token-resume' })
+    expect(nextSpy).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(SOLO_KEY)).not.toBeNull()
+  })
+
+  it('clears persisted credentials and redirects cleanly to setup on 404 expired session without retrying', async () => {
+    setGameCredentials({ id: 'game-expired', playerToken: 'token-expired' })
+    expect(sessionStorage.getItem(SOLO_KEY)).not.toBeNull()
+
+    const sessionSpy = vi
+      .spyOn(api.singleplayer, 'session')
+      .mockRejectedValue(new ApiError('NOT_FOUND', 'Game not found', 404))
+    const nextSpy = vi.spyOn(api.singleplayer, 'next')
+
+    render(
+      <MemoryRouter initialEntries={['/singleplayer/play']}>
+        <Routes>
+          <Route path="/singleplayer/play" element={<SingleplayerGamePage />} />
+          <Route path="/singleplayer" element={<div>Setup screen</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Setup screen')).toBeVisible()
+    expect(sessionStorage.getItem(SOLO_KEY)).toBeNull()
+    expect(sessionSpy).toHaveBeenCalledTimes(1)
+    expect(nextSpy).not.toHaveBeenCalled()
+  })
+
+  it('clears persisted credentials and shows summary when session expires mid-game with completed rounds', async () => {
+    setGameCredentials({ id: 'game-mid-expire', playerToken: 'token-mid-expire' })
+
+    vi.spyOn(api.singleplayer, 'session').mockResolvedValue({
+      id: 'game-mid-expire',
+      difficulty: 'easy',
+      roundsTotal: 3,
+      completed: false,
+      totalScore: 4500,
+      activeRound: null,
+      results: [
+        {
+          roundId: 'r1',
+          number: 1,
+          guess: { lat: 51.5, lon: -0.12 },
+          actual: { lat: 51.5, lon: -0.12 },
+          distanceKm: 10,
+          score: 4500,
+        },
+      ],
+    })
+    const nextSpy = vi
+      .spyOn(api.singleplayer, 'next')
+      .mockRejectedValue(new ApiError('GONE', 'Session expired', 410))
+
+    render(
+      <MemoryRouter initialEntries={['/singleplayer/play']}>
+        <Routes>
+          <Route path="/singleplayer/play" element={<SingleplayerGamePage />} />
+          <Route path="/singleplayer" element={<div>Setup screen</div>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Well explored!' })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(sessionStorage.getItem(SOLO_KEY)).toBeNull()
+    })
+    expect(nextSpy).toHaveBeenCalledTimes(1)
   })
 })
