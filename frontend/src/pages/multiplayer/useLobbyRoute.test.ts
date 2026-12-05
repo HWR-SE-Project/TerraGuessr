@@ -1,7 +1,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../services'
-import { apiFetch } from '../../services/http/client'
+import type { ConditionalResponse } from '../../services'
+import { apiFetch, apiFetchConditional } from '../../services/http/client'
 import { nextPollDelayMs, useLobbyPolling } from './useLobbyRoute'
 
 const session = { code: 'ABC123', token: 'test-token', isHost: false }
@@ -196,5 +197,152 @@ describe('lobby polling', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2)
     expect(result.current.data).toEqual({ ok: true })
     expect(result.current.error).toBeNull()
+  })
+
+  it('sends If-None-Match and skips redundant state updates/re-renders on HTTP 304 Not Modified', async () => {
+    vi.useFakeTimers()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ round: 1 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json', etag: 'W/"v1"' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 304,
+          headers: { etag: 'W/"v1"' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ round: 2 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json', etag: 'W/"v2"' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 304,
+          headers: { etag: 'W/"v2"' },
+        }),
+      )
+
+    const read = (code: string, token: string, signal: AbortSignal, etag: string | null) =>
+      apiFetchConditional<{ round: number }>(`/lobbies/${code}/match`, { lobbyToken: token, signal, etag })
+
+    let renderCount = 0
+    const { result } = renderHook(() => {
+      renderCount += 1
+      return useLobbyPolling(session, read, 1000)
+    })
+
+    const sentIfNoneMatch = (callIndex: number) =>
+      (fetchSpy.mock.calls[callIndex]?.[1]?.headers as Record<string, string> | undefined)?.['If-None-Match']
+
+    // First poll: no If-None-Match header -> 200 OK with ETag W/"v1".
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(sentIfNoneMatch(0)).toBeUndefined()
+    expect(result.current.data).toEqual({ round: 1 })
+    expect(result.current.error).toBeNull()
+
+    const rendersAfterFirstPoll = renderCount
+
+    // Second poll: sends If-None-Match: W/"v1" -> 304 Not Modified -> no JSON error, no re-render.
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    expect(sentIfNoneMatch(1)).toBe('W/"v1"')
+    expect(result.current.data).toEqual({ round: 1 })
+    expect(result.current.error).toBeNull()
+    expect(renderCount).toBe(rendersAfterFirstPoll)
+
+    // Third poll: server state changed -> 200 OK with ETag W/"v2".
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
+    expect(sentIfNoneMatch(2)).toBe('W/"v1"')
+    expect(result.current.data).toEqual({ round: 2 })
+
+    // Fourth poll: sends updated ETag W/"v2".
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(fetchSpy).toHaveBeenCalledTimes(4)
+    expect(sentIfNoneMatch(3)).toBe('W/"v2"')
+  })
+
+  it('treats HTTP 304 as recovery that clears previous error and resets backoff cadence', async () => {
+    vi.useFakeTimers()
+    const read = vi.fn<
+      (_code: string, _token: string, _signal: AbortSignal, _etag: string | null) => Promise<ConditionalResponse<string>>
+    >()
+      .mockResolvedValueOnce({ notModified: false, data: 'state-1', etag: 'W/"v1"' })
+      .mockRejectedValueOnce(new ApiError('RATE_LIMITED', 'Too many requests', 429, undefined, 4))
+      .mockResolvedValueOnce({ notModified: true, etag: 'W/"v1"' })
+      .mockResolvedValueOnce({ notModified: true, etag: 'W/"v1"' })
+
+    const { result } = renderHook(() => useLobbyPolling(session, read, 1000))
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(result.current.data).toBe('state-1')
+
+    // Poll 2 hits 429 with Retry-After: 4s.
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(result.current.error).toBeInstanceOf(ApiError)
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3999) })
+    expect(read).toHaveBeenCalledTimes(2)
+
+    // Poll 3 after 4s sends W/"v1" and gets 304 -> clears error, keeps data, restores 1s interval.
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(read).toHaveBeenCalledTimes(3)
+    expect(read.mock.calls[2]![3]).toBe('W/"v1"')
+    expect(result.current.data).toBe('state-1')
+    expect(result.current.error).toBeNull()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(read).toHaveBeenCalledTimes(4)
+  })
+
+  it('resets the stored ETag on update(), session switch, and polling mode change', async () => {
+    vi.useFakeTimers()
+    const readA = vi.fn<
+      (_code: string, _token: string, _signal: AbortSignal, _etag: string | null) => Promise<ConditionalResponse<string>>
+    >()
+      .mockResolvedValueOnce({ notModified: false, data: 'lobby-a-1', etag: 'W/"a1"' })
+      .mockResolvedValueOnce({ notModified: false, data: 'lobby-a-2', etag: 'W/"a2"' })
+      .mockResolvedValueOnce({ notModified: false, data: 'lobby-b-1', etag: 'W/"b1"' })
+
+    const readB = vi.fn<
+      (_code: string, _token: string, _signal: AbortSignal, _etag: string | null) => Promise<ConditionalResponse<string>>
+    >()
+      .mockResolvedValueOnce({ notModified: false, data: 'match-b-1', etag: 'W/"m1"' })
+
+    const { result, rerender } = renderHook(
+      ({ activeSession, activeRead }) => useLobbyPolling(activeSession, activeRead, 1000),
+      { initialProps: { activeSession: session, activeRead: readA } },
+    )
+
+    // First poll gets ETag W/"a1".
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(readA.mock.calls[0]![3]).toBeNull()
+    expect(result.current.data).toBe('lobby-a-1')
+
+    // Local mutation via update() clears the ETag so next poll fetches fresh state.
+    act(() => result.current.update(() => 'optimistic'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(readA.mock.calls[1]![3]).toBeNull()
+    expect(result.current.data).toBe('lobby-a-2')
+
+    // Switching lobby session clears the ETag.
+    const nextSession = { code: 'XYZ789', token: 'other-token', isHost: true }
+    rerender({ activeSession: nextSession, activeRead: readA })
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(readA.mock.calls[2]![3]).toBeNull()
+    expect(result.current.data).toBe('lobby-b-1')
+
+    // Switching polling reader/mode clears the ETag.
+    rerender({ activeSession: nextSession, activeRead: readB })
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(readB.mock.calls[0]![3]).toBeNull()
+    expect(result.current.data).toBe('match-b-1')
   })
 })

@@ -10,7 +10,8 @@ import type {
   LobbyMatchResponse,
   LobbySession,
 } from '../../lib/contracts'
-import { apiFetch } from './client'
+import { apiFetch, apiFetchConditional } from './client'
+import type { ConditionalResponse } from './client'
 
 export const lobbyHttp = {
   create(input: { difficulty: Difficulty; roundsTotal?: number; displayName?: string }): Promise<LobbySession> {
@@ -24,10 +25,16 @@ export const lobbyHttp = {
     })
   },
 
-  get(code: string, token?: string | null, signal?: AbortSignal): Promise<Lobby> {
-    return apiFetch<Lobby>(`/lobbies/${encodeURIComponent(code)}`, {
+  get(
+    code: string,
+    token?: string | null,
+    signal?: AbortSignal,
+    etag?: string | null,
+  ): Promise<ConditionalResponse<Lobby>> {
+    return apiFetchConditional<Lobby>(`/lobbies/${encodeURIComponent(code)}`, {
       lobbyToken: token ?? null,
       signal,
+      etag,
     })
   },
 
@@ -38,10 +45,16 @@ export const lobbyHttp = {
     })
   },
 
-  match(code: string, token: string, signal?: AbortSignal): Promise<LobbyMatchResponse> {
-    return apiFetch<LobbyMatchResponse>(`/lobbies/${encodeURIComponent(code)}/match`, {
+  match(
+    code: string,
+    token: string,
+    signal?: AbortSignal,
+    etag?: string | null,
+  ): Promise<ConditionalResponse<LobbyMatchResponse>> {
+    return apiFetchConditional<LobbyMatchResponse>(`/lobbies/${encodeURIComponent(code)}/match`, {
       lobbyToken: token,
       signal,
+      etag,
     })
   },
 

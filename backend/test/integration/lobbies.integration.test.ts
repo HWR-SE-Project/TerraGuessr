@@ -1729,4 +1729,111 @@ describe('lobby lifecycle (integration)', () => {
       new Set([firstMatchId, secondMatch.matchId]),
     );
   });
+
+  it('supports ETag / 304 conditional polling on lobby and match endpoints without skipping lazy timeout settlement', async () => {
+    const created = await createLobby('hard', 'ETag Host', 3);
+    const base = `/api/lobbies/${created.lobby.code}`;
+
+    // Waiting room: 200 with ETag -> 304 on match -> 200 after guest joins.
+    const firstWait = await app.inject({
+      method: 'GET',
+      url: base,
+      headers: { 'x-lobby-token': created.lobbyToken },
+    });
+    expect(firstWait.statusCode).toBe(200);
+    expect(firstWait.headers['cache-control']).toBe('private, no-cache');
+    const waitEtag = firstWait.headers.etag as string;
+    expect(waitEtag).toMatch(/^W\/"[0-9a-f]{32}"$/);
+
+    const waitNotModified = await app.inject({
+      method: 'GET',
+      url: base,
+      headers: {
+        'x-lobby-token': created.lobbyToken,
+        'if-none-match': waitEtag,
+      },
+    });
+    expect(waitNotModified.statusCode).toBe(304);
+    expect(waitNotModified.body).toBe('');
+    expect(waitNotModified.headers.etag).toBe(waitEtag);
+
+    const joined = await joinLobby(created.lobby.code, 'ETag Guest');
+    expect(joined.statusCode).toBe(201);
+    const guest = joined.json() as LobbyBody;
+
+    const waitAfterJoin = await app.inject({
+      method: 'GET',
+      url: base,
+      headers: {
+        'x-lobby-token': created.lobbyToken,
+        'if-none-match': waitEtag,
+      },
+    });
+    expect(waitAfterJoin.statusCode).toBe(200);
+    expect(waitAfterJoin.json().members).toHaveLength(2);
+    expect(waitAfterJoin.headers.etag).not.toBe(waitEtag);
+
+    // Start match: 200 with ETag -> 304 on unchanged poll -> 200 after guess.
+    const started = await app.inject({
+      method: 'POST',
+      url: `${base}/start`,
+      headers: { 'x-lobby-token': created.lobbyToken },
+    });
+    expect(started.statusCode).toBe(200);
+
+    const firstMatch = await app.inject({
+      method: 'GET',
+      url: `${base}/match`,
+      headers: { 'x-lobby-token': created.lobbyToken },
+    });
+    expect(firstMatch.statusCode).toBe(200);
+    expect(firstMatch.headers['cache-control']).toBe('private, no-cache');
+    const matchEtag = firstMatch.headers.etag as string;
+    expect(matchEtag).toMatch(/^W\/"[0-9a-f]{32}"$/);
+
+    const matchNotModified = await app.inject({
+      method: 'GET',
+      url: `${base}/match`,
+      headers: {
+        'x-lobby-token': created.lobbyToken,
+        'if-none-match': matchEtag,
+      },
+    });
+    expect(matchNotModified.statusCode).toBe(304);
+    expect(matchNotModified.body).toBe('');
+    expect(matchNotModified.headers.etag).toBe(matchEtag);
+
+    await finishRound(created.lobby.code, 1, guest.lobbyToken);
+    const matchAfterGuess = await app.inject({
+      method: 'GET',
+      url: `${base}/match`,
+      headers: {
+        'x-lobby-token': created.lobbyToken,
+        'if-none-match': matchEtag,
+      },
+    });
+    expect(matchAfterGuess.statusCode).toBe(200);
+    const afterGuessEtag = matchAfterGuess.headers.etag as string;
+    expect(afterGuessEtag).not.toBe(matchEtag);
+
+    // Expire the round deadline in the DB: polling with the previous ETag must
+    // still run lazy timeout settlement and return 200 with round review open.
+    await prisma.lobbyRound.updateMany({
+      where: { lobbyId: created.lobby.lobbyId, number: 1 },
+      data: { endsAt: new Date(Date.now() - 1000) },
+    });
+
+    const matchAfterTimeout = await app.inject({
+      method: 'GET',
+      url: `${base}/match`,
+      headers: {
+        'x-lobby-token': created.lobbyToken,
+        'if-none-match': afterGuessEtag,
+      },
+    });
+    expect(matchAfterTimeout.statusCode).toBe(200);
+    expect(matchAfterTimeout.headers.etag).not.toBe(afterGuessEtag);
+    expect(matchAfterTimeout.json().match.roundComplete).toBe(true);
+    expect(matchAfterTimeout.json().match.reviewEndsAt).not.toBeNull();
+  });
 });

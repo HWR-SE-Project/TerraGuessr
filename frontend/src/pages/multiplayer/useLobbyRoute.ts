@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, ApiError } from '../../services'
+import type { ConditionalResponse } from '../../services'
 import { clearLobbySession, useLobbySession } from '../../state/lobby'
 import type { LobbySession } from '../../state/lobby'
 
@@ -80,10 +81,19 @@ export function nextPollDelayMs(error: unknown, intervalMs: number, consecutiveF
 
 type LobbySnapshot<T> = { session: LobbySession; data: T | null; error: unknown }
 
+function isConditionalResponse<T>(value: ConditionalResponse<T> | T): value is ConditionalResponse<T> {
+  return typeof value === 'object' && value !== null && 'notModified' in value
+}
+
 /** Both views share one polling lifecycle. Mutations invalidate earlier reads. */
 export function useLobbyPolling<T>(
   session: LobbySession | null,
-  read: (code: string, token: string, signal: AbortSignal) => Promise<T>,
+  read: (
+    code: string,
+    token: string,
+    signal: AbortSignal,
+    etag: string | null,
+  ) => Promise<ConditionalResponse<T> | T>,
   intervalMs: number,
   enabled = true,
 ) {
@@ -92,6 +102,8 @@ export function useLobbyPolling<T>(
   const activeSession = useRef<LobbySession | null>(null)
   const nextTimer = useRef<number | null>(null)
   const consecutiveFailures = useRef(0)
+  const etagRef = useRef<string | null>(null)
+  const hasErrorRef = useRef(false)
   const refreshRef = useRef<() => Promise<void>>(async () => {})
 
   const clearScheduledPoll = useCallback(() => {
@@ -117,10 +129,30 @@ export function useLobbyPolling<T>(
     inFlight.current = controller
     let nextDelay = intervalMs
     try {
-      const data = await read(session.code, session.token, controller.signal)
+      const response = await read(session.code, session.token, controller.signal, etagRef.current)
       if (!controller.signal.aborted) {
         consecutiveFailures.current = 0
-        setSnapshot({ session, data, error: null })
+        if (isConditionalResponse(response)) {
+          if (response.notModified) {
+            if (response.etag !== null) etagRef.current = response.etag
+            if (hasErrorRef.current) {
+              hasErrorRef.current = false
+              setSnapshot((previous) => ({
+                session,
+                data: previous?.session === session ? previous.data : null,
+                error: null,
+              }))
+            }
+          } else {
+            etagRef.current = response.etag
+            hasErrorRef.current = false
+            setSnapshot({ session, data: response.data, error: null })
+          }
+        } else {
+          etagRef.current = null
+          hasErrorRef.current = false
+          setSnapshot({ session, data: response, error: null })
+        }
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -129,6 +161,7 @@ export function useLobbyPolling<T>(
         } else {
           consecutiveFailures.current = 0
         }
+        hasErrorRef.current = true
         nextDelay = nextPollDelayMs(error, intervalMs, consecutiveFailures.current)
         setSnapshot((previous) => ({ session, data: previous?.session === session ? previous.data : null, error }))
       }
@@ -147,11 +180,15 @@ export function useLobbyPolling<T>(
     if (!session || !enabled) return
     activeSession.current = session
     consecutiveFailures.current = 0
+    etagRef.current = null
+    hasErrorRef.current = false
     schedulePoll(0)
     return () => {
       clearScheduledPoll()
       activeSession.current = null
       consecutiveFailures.current = 0
+      etagRef.current = null
+      hasErrorRef.current = false
       inFlight.current?.abort()
       inFlight.current = null
     }
@@ -162,6 +199,8 @@ export function useLobbyPolling<T>(
     inFlight.current?.abort()
     inFlight.current = null
     consecutiveFailures.current = 0
+    etagRef.current = null
+    hasErrorRef.current = false
     setSnapshot((previous) => ({
       session,
       data: change(previous?.session === session ? previous.data : null),

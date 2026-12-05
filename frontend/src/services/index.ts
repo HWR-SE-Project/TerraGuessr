@@ -17,6 +17,7 @@ import { apiFetch } from './http/client'
 import type { GameRulesCatalog } from '../lib/contracts'
 
 export { ApiError } from './http/client'
+export type { ConditionalResponse } from './http/client'
 
 export const api = {
   auth: authHttp,

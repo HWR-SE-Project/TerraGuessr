@@ -162,9 +162,17 @@ describe('MultiplayerGamePage round review continue button', () => {
       },
     })
 
-    const matchSpy = vi.spyOn(api.lobby, 'match').mockResolvedValue(initial)
+    const matchSpy = vi.spyOn(api.lobby, 'match').mockResolvedValue({
+      notModified: false,
+      etag: 'W/"initial"',
+      data: initial,
+    })
     const continueSpy = vi.spyOn(api.lobby, 'continueReview').mockImplementation(async () => {
-      matchSpy.mockResolvedValue(afterReady)
+      matchSpy.mockResolvedValue({
+        notModified: false,
+        etag: 'W/"after-ready"',
+        data: afterReady,
+      })
       return afterReady
     })
 
