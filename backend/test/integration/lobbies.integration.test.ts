@@ -1375,12 +1375,12 @@ describe('lobby lifecycle (integration)', () => {
     expect(archived.actualLon).toBe(MATCH_TARGETS[0]!.lon);
     expect(archived.guessLat).toBe(51.5);
     expect(archived.guessLon).toBe(-0.12);
-    // The guest member has no account, so nothing is archived for them.
+    // The guest member has no account, so only the signed-in host's round is archived.
     expect(
       await prisma.gameResult.count({
-        where: { sessionId: created.lobby.lobbyId, userId: null },
+        where: { sessionId: created.lobby.lobbyId },
       }),
-    ).toBe(0);
+    ).toBe(1);
   });
 
   it('withholds multiplayer target and score from account history until shared review opens', async () => {

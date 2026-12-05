@@ -423,4 +423,49 @@ describe('authenticated result history', () => {
     expect(filteredBody.matches[0]?.matchPlacement).toBe(1);
     expect(filteredBody.matches[0]?.matchPlayerCount).toBe(3);
   });
+
+  it('enforces non-null GameResult.userId at the database level and skips archiving guest rounds', async () => {
+    const past = new Date(Date.now() - 60_000);
+    const guestGame = await db.streetGame.create({
+      data: {
+        playerTokenHash: `tok-guest-${Date.now()}-${Math.random()}`,
+        ownerUserId: null,
+        difficulty: 'medium',
+        expiresAt: past,
+        rounds: {
+          create: {
+            number: 1,
+            panoId: 'guest-expired-pano',
+            targetIndex: 0,
+            targetLat: 51.5074,
+            targetLon: -0.1278,
+            startedAt: new Date(past.getTime() - 240_000),
+            endsAt: past,
+            selectionLat: 51.5,
+            selectionLon: -0.12,
+          },
+        },
+      },
+      include: { rounds: true },
+    });
+
+    await purgeExpiredGameSessions(db, new Date());
+    expect(await db.streetGame.findUnique({ where: { id: guestGame.id } })).toBeNull();
+    expect(
+      await db.gameResult.findUnique({ where: { id: `solo:${guestGame.rounds[0]!.id}` } }),
+    ).toBeNull();
+
+    // Database NOT NULL constraint prevents inserting an unowned GameResult row directly.
+    await expect(
+      db.$executeRaw`
+        INSERT INTO "GameResult" (
+          "id", "userId", "mode", "difficulty", "sessionId", "matchId",
+          "roundNumber", "actualLat", "actualLon", "score"
+        ) VALUES (
+          ${`null-user-${Date.now()}`}, NULL, 'solo'::"GameMode", 'medium'::"Difficulty",
+          'sess-null', 'match-null', 1, 50.0, 10.0, 1000
+        )
+      `,
+    ).rejects.toThrow();
+  });
 });
