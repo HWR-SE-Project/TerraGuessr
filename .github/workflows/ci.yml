@@ -100,7 +100,7 @@ jobs:
                   echo "Vercel config changed ($file) — enabling frontend deploy."
                   deploy_frontend=true
                   ;;
-                backend/test/fake-open-meteo/*)
+                backend/test/fake-weather/*)
                   echo "E2E weather mock changed ($file) — running backend checks and e2e (no deploy)."
                   run_backend=true
                   run_e2e=true

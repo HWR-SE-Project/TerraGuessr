@@ -136,5 +136,5 @@ const server = createServer((req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log('fake-met-no listening on :' + PORT);
+  console.log('fake-weather listening on :' + PORT);
 });
