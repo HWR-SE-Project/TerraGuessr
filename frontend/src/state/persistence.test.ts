@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react'
+import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const auth = vi.hoisted(() => ({
@@ -13,22 +13,34 @@ vi.mock('../services', async () => {
 })
 
 import { DEFAULT_AVATAR, loadAvatar, saveAvatar, updateAvatarPart, useAvatar } from './avatar'
+import {
+  clearGameCredentials,
+  consumeInitialGameSession,
+  setGameCredentials,
+  useGameCredentials,
+} from './game'
 import { clearLobbySession, setLobbySession, useLobbySession } from './lobby'
 import { hydratePreferences, updatePreference, usePreferences } from './preferences'
 
 const AVATAR_KEY = 'terraguessr.avatar.guest.v1'
 const PREFS_KEY = 'terraguessr.preferences.guest.v1'
 const LOBBY_KEY = 'terraguessr.lobby.session.v1'
+const SOLO_KEY = 'terraguessr.solo.session.v1'
 
 beforeEach(() => {
   localStorage.clear()
+  sessionStorage.clear()
   clearLobbySession()
+  clearGameCredentials()
   vi.resetAllMocks()
 })
 
 afterEach(() => {
+  cleanup()
   localStorage.clear()
+  sessionStorage.clear()
   clearLobbySession()
+  clearGameCredentials()
 })
 
 describe('persisted frontend state stores', () => {
@@ -181,5 +193,57 @@ describe('persisted frontend state stores', () => {
     })
     expect(result.current).toBeNull()
     expect(localStorage.getItem(LOBBY_KEY)).toBeNull()
+  })
+
+  it('persists only solo credentials to sessionStorage, hydrates across reload, ignores corrupt data, and removes key on clear', async () => {
+    const { result } = renderHook(() => useGameCredentials())
+
+    act(() => {
+      setGameCredentials(
+        { id: 'solo-42', playerToken: 'tok-secret' },
+        {
+          id: 'solo-42',
+          difficulty: 'medium',
+          roundsTotal: 5,
+          completed: false,
+          totalScore: 0,
+          activeRound: null,
+          results: [],
+        },
+      )
+    })
+
+    expect(result.current).toEqual({ id: 'solo-42', playerToken: 'tok-secret' })
+    expect(localStorage.getItem(SOLO_KEY)).toBeNull()
+    expect(JSON.parse(sessionStorage.getItem(SOLO_KEY)!)).toEqual({
+      id: 'solo-42',
+      playerToken: 'tok-secret',
+    })
+    // Ephemeral initialSession is never written to storage.
+    expect(sessionStorage.getItem(SOLO_KEY)).not.toContain('difficulty')
+    expect(sessionStorage.getItem(SOLO_KEY)).not.toContain('activeRound')
+    expect(consumeInitialGameSession('solo-42')?.id).toBe('solo-42')
+    expect(consumeInitialGameSession('solo-42')).toBeNull()
+
+    // Simulated page reload: re-importing module hydrates durable credentials from sessionStorage without initialSession.
+    vi.resetModules()
+    const reloaded = await import('./game')
+    const { result: reloadedResult } = renderHook(() => reloaded.useGameCredentials())
+    expect(reloadedResult.current).toEqual({ id: 'solo-42', playerToken: 'tok-secret' })
+    expect(reloaded.consumeInitialGameSession('solo-42')).toBeNull()
+
+    // Clearing removes the storage key completely.
+    act(() => reloaded.clearGameCredentials())
+    expect(reloadedResult.current).toBeNull()
+    expect(sessionStorage.getItem(SOLO_KEY)).toBeNull()
+
+    // Corrupted / invalid shapes fall back safely to null on reload.
+    for (const bad of ['{corrupt', '[]', JSON.stringify({ id: '', playerToken: 'tok' }), JSON.stringify({ id: 'solo-1', playerToken: 123 })]) {
+      sessionStorage.setItem(SOLO_KEY, bad)
+      vi.resetModules()
+      const fresh = await import('./game')
+      const { result: freshResult } = renderHook(() => fresh.useGameCredentials())
+      expect(freshResult.current).toBeNull()
+    }
   })
 })

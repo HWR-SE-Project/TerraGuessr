@@ -1,6 +1,7 @@
 import { api, ApiError } from '../services'
 import { createStore, useStore, type Store } from '../lib/store'
 import type { PublicUser, RegisterResponse, UserPreferences } from '../lib/contracts'
+import { clearGameCredentials } from './game'
 
 export type SessionStatus = 'loading' | 'guest' | 'authed'
 
@@ -47,7 +48,14 @@ export async function initSession(options: { retries?: number; retryDelayMs?: nu
   inFlightInit = (async () => {
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
+        const previous = store.get()
         const session = await api.auth.getSession()
+        if (
+          previous.status === 'authed' &&
+          (!session.user || (previous.user && previous.user.id !== session.user.id))
+        ) {
+          clearGameCredentials()
+        }
         store.set({
           status: session.user ? 'authed' : 'guest',
           user: session.user,
@@ -61,7 +69,11 @@ export async function initSession(options: { retries?: number; retryDelayMs?: nu
         }
         // Never wipe an already-authenticated UI session on a transient 5xx /
         // cold-start timeout; only fall back to guest during initial boot.
-        if (store.get().status === 'loading' || !isTransientError(cause)) {
+        const previous = store.get()
+        if (previous.status === 'loading' || !isTransientError(cause)) {
+          if (previous.status === 'authed') {
+            clearGameCredentials()
+          }
           store.set({ status: 'guest', user: null, preferences: null })
         }
         return
@@ -102,6 +114,7 @@ export async function signOut(): Promise<void> {
 }
 
 export function clearSession(): void {
+  clearGameCredentials()
   store.set({ status: 'guest', user: null, preferences: null })
 }
 
