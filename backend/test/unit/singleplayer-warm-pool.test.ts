@@ -104,6 +104,39 @@ describe('RoundWarmPool', () => {
     expect(await pool.take()).toBeNull();
   });
 
+  it('caps pooled entry expiry by weatherValidUntil minus safety margin and rejects near-stale weather', async () => {
+    let currentTime = Date.parse('2026-11-26T12:00:00.000Z');
+    const provider = vi.fn(async (used: number[]) => makeTarget(used.length));
+    // Observation is already 100 minutes old -> weatherValidUntil is +20m,
+    // minus 15m safety margin = only +5m valid in pool (shorter than 14m maxEntryAgeMs).
+    const modelTimeMs = currentTime - 100 * 60_000;
+    const intelligence = vi.fn(async () => validWeather(modelTimeMs));
+
+    const pool = createRoundWarmPool({
+      provider,
+      intelligence,
+      maxSize: 1,
+      maxEntryAgeMs: 14 * 60_000,
+      weatherSafetyMarginMs: 15 * 60_000,
+      now: () => currentTime,
+    });
+
+    await pool.warmUp();
+    expect(pool.size()).toBe(1);
+
+    // At +4m it is still buffered; at +5m it is pruned well before maxEntryAgeMs (14m).
+    currentTime += 4 * 60_000;
+    expect(pool.size()).toBe(1);
+    currentTime += 1 * 60_000;
+    expect(pool.size()).toBe(0);
+    expect(await pool.take()).toBeNull();
+
+    // At +6m (106m old -> only 14m left < 15m safety margin), warmUp refuses to buffer it.
+    currentTime += 1 * 60_000;
+    await pool.warmUp();
+    expect(pool.size()).toBe(0);
+  });
+
   it('joins an in-flight warmUp fetch when take() is called before fill completes', async () => {
     let resolveWeather!: (value: GeographicIntelligence) => void;
     const provider = vi.fn(async () => makeTarget(7));

@@ -1,6 +1,9 @@
 import type { GeographicIntelligence } from './contract.js';
 import { isFreshWeatherTimestamp } from './validate.js';
-import { WEATHER_FETCH_TIMEOUT_MS } from '../../config/constants.js';
+import {
+  WEATHER_FETCH_TIMEOUT_MS,
+  WEATHER_MAX_DISPLAY_AGE_MS,
+} from '../../config/constants.js';
 import { DEFAULT_MET_NO_USER_AGENT } from '../../config/env.js';
 
 type Weather = GeographicIntelligence['weather'];
@@ -85,6 +88,9 @@ class Cache<T> {
       this.entries.delete(this.entries.keys().next().value!);
     this.entries.set(key, { value, expires });
   }
+  delete(key: string) {
+    this.entries.delete(key);
+  }
 }
 
 export interface IntelligenceLogger {
@@ -141,16 +147,25 @@ interface ParsedEntry {
   next12h?: Record<string, unknown>;
 }
 
-function computeCacheExpires(response: Response, currentNow: number): number {
+function computeCacheExpires(
+  response: Response,
+  currentNow: number,
+  modelTime: string | null,
+): number {
+  let cacheExpires = currentNow + MIN_CACHE_TTL_MS;
   const header = response.headers?.get?.('expires');
   if (header) {
     const parsed = Date.parse(header);
     if (Number.isFinite(parsed) && parsed > currentNow) {
       const ttl = Math.min(MAX_CACHE_TTL_MS, Math.max(MIN_CACHE_TTL_MS, parsed - currentNow));
-      return currentNow + ttl;
+      cacheExpires = currentNow + ttl;
     }
   }
-  return currentNow + MIN_CACHE_TTL_MS;
+  // R03: never keep a cached positive observation alive past its 120-minute
+  // freshness window even if upstream `Expires` or the 15-minute floor is later.
+  const modelTs = Date.parse(modelTime ?? '');
+  if (!Number.isFinite(modelTs)) return currentNow;
+  return Math.min(cacheExpires, modelTs + WEATHER_MAX_DISPLAY_AGE_MS);
 }
 
 function parseMetNoPayload(
@@ -452,7 +467,7 @@ export function createIntelligenceProvider(
     };
     const expires =
       parsed.weather !== null
-        ? computeCacheExpires(response, currentNow)
+        ? computeCacheExpires(response, currentNow, parsed.weather.modelTime)
         : currentNow + NEGATIVE_CACHE_TTL_MS;
     return { observation, expires };
   }
@@ -470,7 +485,11 @@ export function createIntelligenceProvider(
         const { observation, expires } = await fetchMetNo(lat, lon);
         consecutiveFailures = 0;
         circuitOpenUntil = 0;
-        cache.set(key, observation, expires);
+        if (expires > now()) {
+          cache.set(key, observation, expires);
+        } else {
+          cache.delete(key);
+        }
         return observation;
       } catch (error: unknown) {
         consecutiveFailures += 1;
@@ -523,13 +542,18 @@ export function createIntelligenceProvider(
     const cachedEntry = cache.get(key, time);
 
     // Negative-cache entries stay usable for their short TTL; a stale
-    // positive entry is treated as a miss so the observation is re-fetched.
-    const usableCached =
-      cachedEntry &&
-      (cachedEntry.weather === null ||
-        isFreshWeatherTimestamp(cachedEntry.weather.modelTime, time))
-        ? cachedEntry
-        : undefined;
+    // positive entry is evicted and treated as a miss so the observation is re-fetched.
+    let usableCached: CachedObservation | undefined;
+    if (cachedEntry) {
+      if (
+        cachedEntry.weather === null ||
+        isFreshWeatherTimestamp(cachedEntry.weather.modelTime, time)
+      ) {
+        usableCached = cachedEntry;
+      } else {
+        cache.delete(key);
+      }
+    }
 
     const circuitOpen = !usableCached && time < circuitOpenUntil;
     const obs = usableCached
