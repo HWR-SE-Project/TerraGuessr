@@ -89,6 +89,7 @@ services:
       # rate limits use the real client IP without trusting spoofable XFF values.
       TRUST_PROXY: "1"
       MET_NO_BASE_URL: ${MET_NO_BASE_URL:-https://api.met.no}
+      MET_NO_USER_AGENT: "${MET_NO_USER_AGENT:-TerraGuessr/0.1.0 (+https://github.com/HWR-SE-Project/TerraGuessr)}"
       LOG_LEVEL: ${LOG_LEVEL:-info}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}

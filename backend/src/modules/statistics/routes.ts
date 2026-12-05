@@ -42,22 +42,11 @@ const StatsQuery = Type.Object(
   { additionalProperties: false },
 );
 
-const LegacyQuery = Type.Object({
-  mode: Type.Union([
-    Type.Literal('solo'),
-    Type.Literal('multiplayer'),
-  ]),
-  limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
-  offset: Type.Optional(Type.Integer({ minimum: 0 })),
-});
-
 interface MeStatsQuerystring {
   period?: StatsPeriod;
   mode?: StatsModeFilter;
   difficulty?: StatsDifficultyFilter;
 }
-
-type LegacyMode = 'solo' | 'multiplayer';
 
 export function registerStatisticsRoutes(
   app: FastifyInstance,
@@ -107,29 +96,6 @@ export function registerStatisticsRoutes(
       });
 
       return computePlayerStatistics(rows, { period, mode, difficulty });
-    },
-  );
-
-  app.get<{ Querystring: { mode: LegacyMode; limit?: number; offset?: number } }>(
-    '/api/statistics',
-    {
-      schema: { querystring: LegacyQuery },
-    },
-    async (request) => {
-      await requireSessionUser(request, db);
-      const { mode } = request.query;
-      const limit = request.query.limit ?? 20;
-      const offset = request.query.offset ?? 0;
-      return {
-        mode,
-        available: false,
-        entries: [],
-        total: 0,
-        offset,
-        limit,
-        averageScore: null,
-        averageDistanceKm: null,
-      };
     },
   );
 }

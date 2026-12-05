@@ -52,6 +52,7 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       MET_NO_BASE_URL: ${MET_NO_BASE_URL:-https://api.met.no}
+      MET_NO_USER_AGENT: "${MET_NO_USER_AGENT:-TerraGuessr/0.1.0 (+https://github.com/HWR-SE-Project/TerraGuessr)}"
       LOG_LEVEL: ${LOG_LEVEL:-info}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}

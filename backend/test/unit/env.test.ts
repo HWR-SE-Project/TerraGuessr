@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadEnv } from '../../src/config/env.js';
+import { DEFAULT_MET_NO_USER_AGENT, loadEnv } from '../../src/config/env.js';
 
 describe('loadEnv', () => {
   it('throws when DATABASE_URL is missing', () => {
@@ -63,6 +63,22 @@ describe('loadEnv', () => {
       loadEnv({ DATABASE_URL: 'postgresql://x', MET_NO_BASE_URL: 'http://fake-weather:4000' })
         .metNoBaseUrl,
     ).toBe('http://fake-weather:4000');
+    expect(
+      loadEnv({ DATABASE_URL: 'postgresql://x', APP_BASE_URL: 'http://localhost:8080' })
+        .metNoUserAgent,
+    ).toBe(DEFAULT_MET_NO_USER_AGENT);
+    expect(
+      loadEnv({
+        DATABASE_URL: 'postgresql://x',
+        MET_NO_USER_AGENT: '  TerraGuessr/1.0 (contact@terraguessr.org)  ',
+      }).metNoUserAgent,
+    ).toBe('TerraGuessr/1.0 (contact@terraguessr.org)');
+    expect(() =>
+      loadEnv({
+        DATABASE_URL: 'postgresql://x',
+        MET_NO_USER_AGENT: 'TerraGuessr/1.0\r\nX-Injected: 1',
+      }),
+    ).toThrow(/Invalid MET_NO_USER_AGENT/);
     expect(() =>
       loadEnv({ DATABASE_URL: 'postgresql://x', LOG_LEVEL: 'verbose' }),
     ).toThrow(/Invalid LOG_LEVEL/);
