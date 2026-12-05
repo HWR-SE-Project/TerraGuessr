@@ -28,7 +28,7 @@ services:
 
   # Test SMTP sink + web inbox for email verification / password reset.
   mailpit:
-    image: axllent/mailpit:v1.20
+    image: axllent/mailpit:v1.34
     restart: unless-stopped
     environment:
       MP_MAX_MESSAGES: 5000
