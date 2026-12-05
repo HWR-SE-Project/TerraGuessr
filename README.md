@@ -133,8 +133,9 @@ local database as well, use `docker compose down -v`.
 
 `docker-compose.test.yml` starts the application with hardcoded test settings
 and deterministic weather: frontend on <http://localhost:8080>, backend on
-<http://localhost:3000>, its own PostgreSQL volume (`5433`), and a fake MET
-Norway weather service (`4001`). This is what CI uses for Playwright:
+<http://localhost:3000>, its own PostgreSQL volume (`5433`), and the
+`fake-weather` mock MET Norway service (`4001`). This is what CI uses for
+Playwright:
 
 ```sh
 docker compose -f docker-compose.test.yml up --build -d
@@ -144,10 +145,12 @@ docker compose -f docker-compose.test.yml down -v
 
 ## Commands
 
+Both projects use TypeScript 7.0.2, Oxlint, and Vitest 5.1.2:
+
 | Area | Typecheck / build | Lint | Unit / integration tests |
 | --- | --- | --- | --- |
 | `frontend/` | `npm run typecheck`, `npm run build` | `npm run lint` (oxlint) | `npm test` (vitest) |
-| `backend/` | `npm run typecheck`, `npm run build` | `npm run lint` (eslint) | `npm test`, `npm run test:integration` |
+| `backend/` | `npm run typecheck`, `npm run build` | `npm run lint` (oxlint) | `npm test`, `npm run test:integration` (vitest) |
 
 End-to-end tests (Playwright, from the repo root): `npm run test:e2e`.
 `PLAYWRIGHT_BASE_URL` defaults to <http://localhost:8080>; start either the
@@ -160,9 +163,11 @@ smoke check).
 
 See [docs/production.md](docs/production.md) for the production architecture
 and CI/CD runbook (Vercel frontend, Render Docker backend, Neon PostgreSQL,
-backend-first migrations via GitHub Actions).
+backend-first migrations via GitHub Actions). Requirements are tracked in
+[docs/requirements.md](docs/requirements.md).
 
 For self-hosted Docker deployment, `docker-compose.prod.yml` builds the SPA
-into an nginx image (`frontend/Dockerfile`) served behind Caddy (`Caddyfile`)
-alongside `/api`. Production compose requires real `SMTP_URL` and `SMTP_FROM`
-values in `.env`; Mailpit is opt-in via `--profile test-mail` for testing only.
+into an `nginx:1.30-alpine` image (`frontend/Dockerfile`) served behind
+`caddy:2.11-alpine` (`Caddyfile`) alongside `/api`. Production compose requires
+real `SMTP_URL` and `SMTP_FROM` values in `.env`; Mailpit
+(`axllent/mailpit:v1.34`) is opt-in via `--profile test-mail` for testing only.
