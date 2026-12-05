@@ -12,6 +12,16 @@ const host = process.env.HOST ?? '0.0.0.0';
 let scheduler: SchedulerHandle | undefined;
 let shuttingDown = false;
 
+async function stopActiveScheduler(): Promise<void> {
+  const active = scheduler;
+  scheduler = undefined;
+  await stopScheduler(active);
+}
+
+app.addHook('onClose', async () => {
+  await stopActiveScheduler();
+});
+
 async function shutdown(signal: NodeJS.Signals): Promise<void> {
   if (shuttingDown) {
     app.log.info({ signal }, 'shutdown already in progress');
@@ -27,7 +37,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   forceExitTimer.unref();
 
   try {
-    await stopScheduler(scheduler);
+    await stopActiveScheduler();
     await app.close();
     await prisma.$disconnect();
     clearTimeout(forceExitTimer);
