@@ -61,7 +61,7 @@ services:
   # real SMTP provider.
   mailpit:
     profiles: ["test-mail"]
-    image: axllent/mailpit:v1.20
+    image: axllent/mailpit:v1.34
     restart: unless-stopped
     environment:
       MP_MAX_MESSAGES: 5000
@@ -141,7 +141,7 @@ services:
   # TLS termination + reverse proxy. Caddy obtains and renews Let's Encrypt
   # certificates automatically for ${DOMAIN} (see Caddyfile).
   caddy:
-    image: caddy:2.8-alpine
+    image: caddy:2.11-alpine
     restart: unless-stopped
     ports:
       - "80:80"
