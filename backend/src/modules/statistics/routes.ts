@@ -11,7 +11,6 @@ import {
   type StatsModeFilter,
   type StatsPeriod,
 } from '../../domain/statistics.js';
-import { AuthError } from '../auth/service.js';
 import { requireSessionUser } from '../auth/session.js';
 
 const StatsQuery = Type.Object(
@@ -47,7 +46,6 @@ const LegacyQuery = Type.Object({
   mode: Type.Union([
     Type.Literal('solo'),
     Type.Literal('multiplayer'),
-    Type.Literal('ranked'),
   ]),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
   offset: Type.Optional(Type.Integer({ minimum: 0 })),
@@ -59,7 +57,7 @@ interface MeStatsQuerystring {
   difficulty?: StatsDifficultyFilter;
 }
 
-type LegacyMode = 'solo' | 'multiplayer' | 'ranked';
+type LegacyMode = 'solo' | 'multiplayer';
 
 export function registerStatisticsRoutes(
   app: FastifyInstance,
@@ -134,9 +132,4 @@ export function registerStatisticsRoutes(
       };
     },
   );
-
-  app.get('/api/leaderboards/ranked', async (request) => {
-    await requireSessionUser(request, db);
-    throw new AuthError(503, 'Ranked matchmaking and ratings are not available yet');
-  });
 }
