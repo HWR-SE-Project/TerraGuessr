@@ -31,10 +31,16 @@ export interface ApiRequestOptions {
   playerToken?: string | null
   /** Lobby membership token (R16), sent as X-Lobby-Token. */
   lobbyToken?: string | null
+  /** Conditional request entity tag, sent as If-None-Match. */
+  etag?: string | null
   signal?: AbortSignal
   /** Best-effort keepalive for unload-time cleanup requests. */
   keepalive?: boolean
 }
+
+export type ConditionalResponse<T> =
+  | { notModified: true; etag: string | null }
+  | { notModified: false; data: T; etag: string | null }
 
 interface ErrorDTO {
   error: { code: string; message: string; details?: Record<string, unknown> }
@@ -113,18 +119,17 @@ async function toApiError(response: Response): Promise<ApiError> {
   )
 }
 
-/** Fetch wrapper: JSON in/out, cookies + X-Player-Token/X-Lobby-Token, ApiError on any non-2xx response. */
-export async function apiFetch<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, playerToken, lobbyToken, signal, keepalive } = options
+async function sendApiRequest(path: string, options: ApiRequestOptions = {}): Promise<Response> {
+  const { method = 'GET', body, playerToken, lobbyToken, etag, signal, keepalive } = options
 
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (playerToken) headers['X-Player-Token'] = playerToken
   if (lobbyToken) headers['X-Lobby-Token'] = lobbyToken
+  if (etag) headers['If-None-Match'] = etag
   if (body !== undefined) headers['Content-Type'] = 'application/json; charset=utf-8'
 
-  let response: Response
   try {
-    response = await fetch(buildApiUrl(path), {
+    return await fetch(buildApiUrl(path), {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -135,8 +140,31 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
   } catch (cause) {
     throw new ApiError('NETWORK_ERROR', cause instanceof Error ? cause.message : 'Network request failed', 0)
   }
+}
 
+/** Fetch wrapper: JSON in/out, cookies + X-Player-Token/X-Lobby-Token, ApiError on any non-2xx response. */
+export async function apiFetch<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
+  const response = await sendApiRequest(path, options)
   if (!response.ok) throw await toApiError(response)
   if (response.status === 204) return undefined as T
   return (await response.json()) as T
+}
+
+/**
+ * Conditional fetch wrapper supporting `If-None-Match` / `304 Not Modified`.
+ * Returns `{ notModified: true, etag }` on HTTP 304 without parsing an empty
+ * body or throwing `ApiError`, and `{ notModified: false, data, etag }` on 2xx.
+ */
+export async function apiFetchConditional<T>(
+  path: string,
+  options: ApiRequestOptions = {},
+): Promise<ConditionalResponse<T>> {
+  const response = await sendApiRequest(path, options)
+  const responseEtag = response.headers.get('etag')
+  if (response.status === 304) {
+    return { notModified: true, etag: responseEtag ?? options.etag ?? null }
+  }
+  if (!response.ok) throw await toApiError(response)
+  if (response.status === 204) return { notModified: false, data: undefined as T, etag: responseEtag }
+  return { notModified: false, data: (await response.json()) as T, etag: responseEtag }
 }

@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
+import Fastify from 'fastify';
 
 import { Prisma } from '@prisma/client';
 
+import { buildApp } from '../../src/app.js';
 import {
   generatePlayerToken,
   hashPlayerToken,
 } from '../../src/plugins/auth.js';
+import { registerErrorHandler } from '../../src/plugins/errorHandler.js';
 import {
   LOBBY_ROUND_REVIEW_MS,
   MAX_LOBBY_MEMBERS,
@@ -27,6 +30,11 @@ import {
   continueLobbyRoundReview,
   getLobbyMatch,
 } from '../../src/modules/lobbies/match.js';
+import {
+  computeWeakEtag,
+  ifNoneMatchMatches,
+  registerLobbiesRoutes,
+} from '../../src/modules/lobbies/routes.js';
 
 type PrismaLike = Parameters<typeof createLobby>[1];
 type LobbyRow = Parameters<typeof toLobbyView>[0];
@@ -836,5 +844,244 @@ describe('deleteLobby', () => {
     await expect(
       deleteLobby('ABC234', 'unknown', db),
     ).rejects.toBeInstanceOf(LobbyNotFoundError);
+  });
+});
+
+describe('conditional polling (ETag / 304 Not Modified)', () => {
+  it('computes deterministic weak ETags and matches weak, strong, comma-separated, and wildcard If-None-Match headers', () => {
+    const tag = computeWeakEtag({ status: 'waiting', members: ['Host'] });
+    expect(tag).toMatch(/^W\/"[0-9a-f]{32}"$/);
+    expect(computeWeakEtag({ status: 'waiting', members: ['Host'] })).toBe(tag);
+    expect(computeWeakEtag({ status: 'playing', members: ['Host'] })).not.toBe(tag);
+
+    const strongEquivalent = tag.slice(2);
+    expect(ifNoneMatchMatches(tag, tag)).toBe(true);
+    expect(ifNoneMatchMatches(strongEquivalent, tag)).toBe(true);
+    expect(ifNoneMatchMatches(`W/"other", ${tag}, "another"`, tag)).toBe(true);
+    expect(ifNoneMatchMatches('*', tag)).toBe(true);
+    expect(ifNoneMatchMatches('W/"different"', tag)).toBe(false);
+    expect(ifNoneMatchMatches(undefined, tag)).toBe(false);
+  });
+
+  it('serves ETag + Cache-Control and returns 304 on unchanged GET /api/lobbies/:code and GET /api/lobbies/:code/match polls', async () => {
+    const guestToken = generatePlayerToken();
+    const guestHash = hashPlayerToken(guestToken);
+    let currentRow: Record<string, unknown> = {
+      ...lobbyRow({
+        status: 'waiting',
+        members: [member()],
+      }),
+      matchId: 'match-1',
+      currentRound: 0,
+      startedAt: null,
+      finishedAt: null,
+      rounds: [],
+    };
+    const db = {
+      lobby: {
+        findUnique: vi.fn().mockImplementation(async () => currentRow),
+      },
+    } as unknown as PrismaLike;
+
+    const app = Fastify({ logger: { level: 'silent' } });
+    registerErrorHandler(app);
+    registerLobbiesRoutes(app, db);
+
+    try {
+      // 1) Waiting room poll: 200 with ETag + Cache-Control.
+      const firstLobby = await app.inject({
+        method: 'GET',
+        url: '/api/lobbies/ABC234',
+        headers: { 'x-lobby-token': HOST_TOKEN },
+      });
+      expect(firstLobby.statusCode).toBe(200);
+      expect(firstLobby.headers['cache-control']).toBe('private, no-cache');
+      const lobbyEtag = firstLobby.headers.etag as string;
+      expect(lobbyEtag).toMatch(/^W\/"[0-9a-f]{32}"$/);
+
+      // 2) Same state with matching If-None-Match (comma-separated list) -> 304 empty body.
+      const unchangedLobby = await app.inject({
+        method: 'GET',
+        url: '/api/lobbies/ABC234',
+        headers: {
+          'x-lobby-token': HOST_TOKEN,
+          'if-none-match': `W/"stale", ${lobbyEtag}`,
+        },
+      });
+      expect(unchangedLobby.statusCode).toBe(304);
+      expect(unchangedLobby.body).toBe('');
+      expect(unchangedLobby.headers.etag).toBe(lobbyEtag);
+      expect(unchangedLobby.headers['cache-control']).toBe('private, no-cache');
+
+      // 3) State changes (guest joins): stale ETag -> 200 with updated payload & new ETag.
+      currentRow = {
+        ...currentRow,
+        members: [
+          member(),
+          member({
+            id: 'member-2',
+            playerTokenHash: guestHash,
+            displayName: 'Guest',
+            joinedAt: new Date(CREATED_AT.getTime() + 1000),
+          }),
+        ],
+      };
+      const updatedLobby = await app.inject({
+        method: 'GET',
+        url: '/api/lobbies/ABC234',
+        headers: {
+          'x-lobby-token': HOST_TOKEN,
+          'if-none-match': lobbyEtag,
+        },
+      });
+      expect(updatedLobby.statusCode).toBe(200);
+      expect(updatedLobby.json().members).toHaveLength(2);
+      expect(updatedLobby.headers.etag).not.toBe(lobbyEtag);
+
+      // Viewer-scoped ETag: guest receives a different ETag than host for the same lobby.
+      const guestLobby = await app.inject({
+        method: 'GET',
+        url: '/api/lobbies/ABC234',
+        headers: {
+          'x-lobby-token': guestToken,
+          'if-none-match': updatedLobby.headers.etag as string,
+        },
+      });
+      expect(guestLobby.statusCode).toBe(200);
+      expect(guestLobby.headers.etag).not.toBe(updatedLobby.headers.etag);
+
+      // 4) Active match poll: 200 -> 304 -> 200 after state change.
+      const hostMember = member({
+        selectionLat: null,
+        selectionLon: null,
+        continueRequestedAt: null,
+        userId: null,
+      });
+      currentRow = {
+        ...currentRow,
+        status: 'playing',
+        currentRound: 1,
+        startedAt: CREATED_AT,
+        members: [
+          hostMember,
+          member({
+            id: 'member-2',
+            playerTokenHash: guestHash,
+            displayName: 'Guest',
+            selectionLat: null,
+            selectionLon: null,
+            continueRequestedAt: null,
+            userId: null,
+          }),
+        ],
+        rounds: [
+          {
+            id: 'round-1',
+            lobbyId: 'lobby-1',
+            number: 1,
+            panoId: 'loc:0',
+            targetIndex: 0,
+            targetLat: 51.5074,
+            targetLon: -0.1278,
+            placeName: 'London',
+            sceneJson: {
+              biome: 'urban',
+              weather: 'clear',
+              lighting: 'day',
+              temperatureBand: 'mild',
+              windBand: 'calm',
+              seed: 42,
+            },
+            candidatesJson: null,
+            startedAt: CREATED_AT,
+            endsAt: FAR_FUTURE,
+            reviewEndsAt: null,
+            weatherValidUntil: FAR_FUTURE,
+            weatherAttemptedIndices: [0],
+            weatherExhausted: false,
+            createdAt: CREATED_AT,
+            attempts: [],
+            results: [],
+            memberStates: [],
+          },
+        ],
+      };
+
+      const firstMatch = await app.inject({
+        method: 'GET',
+        url: '/api/lobbies/ABC234/match',
+        headers: { 'x-lobby-token': HOST_TOKEN },
+      });
+      expect(firstMatch.statusCode).toBe(200);
+      expect(firstMatch.headers['cache-control']).toBe('private, no-cache');
+      const matchEtag = firstMatch.headers.etag as string;
+      expect(matchEtag).toMatch(/^W\/"[0-9a-f]{32}"$/);
+
+      const unchangedMatch = await app.inject({
+        method: 'GET',
+        url: '/api/lobbies/ABC234/match',
+        headers: {
+          'x-lobby-token': HOST_TOKEN,
+          'if-none-match': matchEtag.slice(2), // strong-form weak comparison
+        },
+      });
+      expect(unchangedMatch.statusCode).toBe(304);
+      expect(unchangedMatch.body).toBe('');
+      expect(unchangedMatch.headers.etag).toBe(matchEtag);
+      expect(unchangedMatch.headers['cache-control']).toBe('private, no-cache');
+
+      // After host saves a selection, the stale ETag yields 200 with a new ETag.
+      hostMember.selectionLat = 48.8566;
+      hostMember.selectionLon = 2.3522;
+      const updatedMatch = await app.inject({
+        method: 'GET',
+        url: '/api/lobbies/ABC234/match',
+        headers: {
+          'x-lobby-token': HOST_TOKEN,
+          'if-none-match': matchEtag,
+        },
+      });
+      expect(updatedMatch.statusCode).toBe(200);
+      expect(updatedMatch.headers.etag).not.toBe(matchEtag);
+      expect(updatedMatch.json().match.you.selection).toEqual({
+        lat: 48.8566,
+        lon: 2.3522,
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('exposes ETag alongside Retry-After in CORS headers when CORS_ORIGIN is set', async () => {
+    const prevDatabaseUrl = process.env.DATABASE_URL;
+    const prevCorsOrigin = process.env.CORS_ORIGIN;
+    const prevLogLevel = process.env.LOG_LEVEL;
+    process.env.DATABASE_URL =
+      prevDatabaseUrl ?? 'postgresql://postgres:postgres@localhost:5432/terraguessr_test';
+    process.env.CORS_ORIGIN = 'https://terraguessr.example';
+    process.env.LOG_LEVEL = 'silent';
+
+    const app = await buildApp({
+      readyDb: { $queryRaw: vi.fn().mockResolvedValue([{ '?column?': 1 }]) },
+    });
+    try {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/game-rules',
+        headers: { origin: 'https://terraguessr.example' },
+      });
+      expect(res.statusCode).toBe(200);
+      const exposed = String(res.headers['access-control-expose-headers'] ?? '');
+      expect(exposed).toContain('Retry-After');
+      expect(exposed).toContain('ETag');
+    } finally {
+      await app.close();
+      if (prevDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDatabaseUrl;
+      if (prevCorsOrigin === undefined) delete process.env.CORS_ORIGIN;
+      else process.env.CORS_ORIGIN = prevCorsOrigin;
+      if (prevLogLevel === undefined) delete process.env.LOG_LEVEL;
+      else process.env.LOG_LEVEL = prevLogLevel;
+    }
   });
 });

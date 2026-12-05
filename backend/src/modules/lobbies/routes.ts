@@ -9,6 +9,7 @@ import { normalizeIP } from '@fastify/rate-limit';
 
 import { prisma } from '../../db/prisma.js';
 import { RATE_LIMITS } from '../../config/constants.js';
+import { sha256Hex } from '../../lib/crypto.js';
 import { hashPlayerToken, readTokenHeader } from '../../plugins/auth.js';
 import { AppError } from '../../plugins/errors.js';
 import {
@@ -86,6 +87,55 @@ export function lobbyPollRateLimitKey(request: FastifyRequest): string {
     return `lobby-poll:${hashPlayerToken(rawToken)}`;
   }
   return normalizeIP(request.ip);
+}
+
+/**
+ * Compute a deterministic weak ETag (`W/"<hex>"`) from a serialized player-scoped
+ * lobby/match snapshot. Both `LobbyView` and `LobbyMatchResponse` contain only
+ * persisted timestamps (no per-request volatile clocks), so idle polls produce
+ * identical tags until server state actually changes.
+ */
+export function computeWeakEtag(payload: unknown): string {
+  return `W/"${sha256Hex(JSON.stringify(payload)).slice(0, 32)}"`;
+}
+
+function stripWeakPrefix(tag: string): string {
+  return tag.startsWith('W/') ? tag.slice(2) : tag;
+}
+
+/**
+ * RFC 9110 §13.1.2 weak comparison for `If-None-Match`, supporting `*`,
+ * optional `W/` prefixes, and comma-separated ETag lists.
+ */
+export function ifNoneMatchMatches(
+  header: string | string[] | undefined,
+  currentEtag: string,
+): boolean {
+  if (!header) return false;
+  const raw = Array.isArray(header) ? header.join(',') : header;
+  const currentOpaque = stripWeakPrefix(currentEtag.trim());
+  for (const candidate of raw.split(',')) {
+    const trimmed = candidate.trim();
+    if (trimmed === '*') return true;
+    if (trimmed.length > 0 && stripWeakPrefix(trimmed) === currentOpaque) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function respondWithEtag<T>(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  payload: T,
+): T | FastifyReply {
+  const etag = computeWeakEtag(payload);
+  reply.header('ETag', etag);
+  reply.header('Cache-Control', 'private, no-cache');
+  if (ifNoneMatchMatches(request.headers['if-none-match'], etag)) {
+    return reply.code(304).send();
+  }
+  return payload;
 }
 
 export interface LobbyRouteOptions {
@@ -182,9 +232,10 @@ export function registerLobbiesRoutes(
         response: { 200: LobbyView },
       },
     },
-    async (request) => {
+    async (request, reply) => {
       const { code } = request.params as { code: string };
-      return getLobby(code, db, optionalLobbyToken(request));
+      const view = await getLobby(code, db, optionalLobbyToken(request));
+      return respondWithEtag(request, reply, view);
     },
   );
 
@@ -268,9 +319,11 @@ export function registerLobbiesRoutes(
         response: { 200: LobbyMatchResponse },
       },
     },
-    async (request) => {
+    async (request, reply) => {
       const { code } = request.params as { code: string };
-      return getLobbyMatch(
+      // Run full match resolution (including lazy round/review/rematch timeouts)
+      // before computing the ETag so state transitions are never skipped.
+      const view = await getLobbyMatch(
         code,
         requireLobbyToken(request),
         db,
@@ -278,6 +331,7 @@ export function registerLobbiesRoutes(
         intelligence,
         locate,
       );
+      return respondWithEtag(request, reply, view);
     },
   );
 
