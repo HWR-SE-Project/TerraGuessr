@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { api } from '../../services'
+import { api, ApiError } from '../../services'
 import { clearLobbySession, useLobbySession } from '../../state/lobby'
 import type { LobbySession } from '../../state/lobby'
 
@@ -46,6 +46,38 @@ export function useLobbyRoute() {
   return { code, session, leaving, leave, openMatch, openWaitingRoom }
 }
 
+const MAX_POLL_BACKOFF_MS = 30_000
+const MAX_POLL_RETRY_AFTER_MS = 60_000
+
+function isBackoffPollError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false
+  return error.status === 0 || error.status === 429 || (error.status >= 500 && error.status < 600)
+}
+
+/**
+ * Compute the delay before the next lobby poll after an error.
+ * Respects `Retry-After` on 429/503 (clamped to `[intervalMs, 60s]`), applies
+ * bounded exponential backoff on 429 without `Retry-After`, transient 5xx, and
+ * network errors, and keeps `intervalMs` otherwise.
+ */
+export function nextPollDelayMs(error: unknown, intervalMs: number, consecutiveFailures: number): number {
+  if (!(error instanceof ApiError)) return intervalMs
+  if (
+    (error.status === 429 || error.status === 503) &&
+    error.retryAfterSeconds !== undefined &&
+    Number.isFinite(error.retryAfterSeconds) &&
+    error.retryAfterSeconds > 0
+  ) {
+    const retryAfterMs = Math.ceil(error.retryAfterSeconds * 1000)
+    return Math.min(MAX_POLL_RETRY_AFTER_MS, Math.max(intervalMs, retryAfterMs))
+  }
+  if (isBackoffPollError(error)) {
+    const exponent = Math.min(Math.max(1, consecutiveFailures), 10)
+    return Math.min(MAX_POLL_BACKOFF_MS, intervalMs * 2 ** exponent)
+  }
+  return intervalMs
+}
+
 type LobbySnapshot<T> = { session: LobbySession; data: T | null; error: unknown }
 
 /** Both views share one polling lifecycle. Mutations invalidate earlier reads. */
@@ -58,46 +90,84 @@ export function useLobbyPolling<T>(
   const [snapshot, setSnapshot] = useState<LobbySnapshot<T> | null>(null)
   const inFlight = useRef<AbortController | null>(null)
   const activeSession = useRef<LobbySession | null>(null)
+  const nextTimer = useRef<number | null>(null)
+  const consecutiveFailures = useRef(0)
+  const refreshRef = useRef<() => Promise<void>>(async () => {})
+
+  const clearScheduledPoll = useCallback(() => {
+    if (nextTimer.current !== null) {
+      window.clearTimeout(nextTimer.current)
+      nextTimer.current = null
+    }
+  }, [])
+
+  const schedulePoll = useCallback((delayMs: number) => {
+    clearScheduledPoll()
+    if (!session || activeSession.current !== session) return
+    nextTimer.current = window.setTimeout(() => {
+      nextTimer.current = null
+      void refreshRef.current()
+    }, delayMs)
+  }, [clearScheduledPoll, session])
 
   const refresh = useCallback(async () => {
     if (!session || activeSession.current !== session || inFlight.current) return
+    clearScheduledPoll()
     const controller = new AbortController()
     inFlight.current = controller
+    let nextDelay = intervalMs
     try {
       const data = await read(session.code, session.token, controller.signal)
-      if (!controller.signal.aborted) setSnapshot({ session, data, error: null })
+      if (!controller.signal.aborted) {
+        consecutiveFailures.current = 0
+        setSnapshot({ session, data, error: null })
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
+        if (isBackoffPollError(error)) {
+          consecutiveFailures.current += 1
+        } else {
+          consecutiveFailures.current = 0
+        }
+        nextDelay = nextPollDelayMs(error, intervalMs, consecutiveFailures.current)
         setSnapshot((previous) => ({ session, data: previous?.session === session ? previous.data : null, error }))
       }
     } finally {
-      if (inFlight.current === controller) inFlight.current = null
+      if (inFlight.current === controller) {
+        inFlight.current = null
+        if (!controller.signal.aborted && activeSession.current === session) {
+          schedulePoll(nextDelay)
+        }
+      }
     }
-  }, [read, session])
+  }, [clearScheduledPoll, intervalMs, read, schedulePoll, session])
 
   useEffect(() => {
+    refreshRef.current = refresh
     if (!session || !enabled) return
     activeSession.current = session
-    const firstPoll = window.setTimeout(() => void refresh(), 0)
-    const interval = window.setInterval(() => void refresh(), intervalMs)
+    consecutiveFailures.current = 0
+    schedulePoll(0)
     return () => {
-      window.clearTimeout(firstPoll)
-      window.clearInterval(interval)
+      clearScheduledPoll()
       activeSession.current = null
+      consecutiveFailures.current = 0
       inFlight.current?.abort()
       inFlight.current = null
     }
-  }, [enabled, intervalMs, refresh, session])
+  }, [clearScheduledPoll, enabled, intervalMs, refresh, schedulePoll, session])
 
   function update(change: (previous: T | null) => T | null) {
     if (!session || activeSession.current !== session) return
     inFlight.current?.abort()
     inFlight.current = null
+    consecutiveFailures.current = 0
     setSnapshot((previous) => ({
       session,
       data: change(previous?.session === session ? previous.data : null),
       error: null,
     }))
+    schedulePoll(intervalMs)
   }
 
   const current = snapshot?.session === session ? snapshot : null

@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '@prisma/client';
 
 import { buildApp } from '../../src/app.js';
+import { RATE_LIMITS } from '../../src/config/constants.js';
 import { ensureDatabaseUrl, runMigrations, teardownDatabase } from './helpers/database.js';
 import { prisma } from '../../src/db/prisma.js';
 
@@ -64,5 +65,55 @@ describe('rate limiting (integration)', () => {
     const res = await app.inject({ method: 'GET', url: '/api/lobbies/AAAAAA' });
     expect(res.statusCode).toBe(404);
     expect(Number(res.headers['x-ratelimit-limit'])).toBeGreaterThan(0);
+  });
+
+  it('multiple players from the same IP with distinct lobby tokens do not share a polling quota', async () => {
+    const sharedIp = '203.0.113.20';
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/lobbies',
+      remoteAddress: sharedIp,
+      payload: { difficulty: 'easy', displayName: 'Host' },
+    });
+    expect(created.statusCode).toBe(201);
+    const { lobby, lobbyToken: hostToken } = created.json() as {
+      lobby: { code: string };
+      lobbyToken: string;
+    };
+
+    const joined = await app.inject({
+      method: 'POST',
+      url: `/api/lobbies/${lobby.code}/join`,
+      remoteAddress: sharedIp,
+      payload: { displayName: 'Guest' },
+    });
+    expect(joined.statusCode).toBe(201);
+    const { lobbyToken: guestToken } = joined.json() as { lobbyToken: string };
+
+    let lastHostPoll;
+    for (let i = 0; i <= RATE_LIMITS.poll.max; i += 1) {
+      lastHostPoll = await app.inject({
+        method: 'GET',
+        url: `/api/lobbies/${lobby.code}`,
+        remoteAddress: sharedIp,
+        headers: { 'x-lobby-token': hostToken },
+      });
+    }
+    expect(lastHostPoll!.statusCode).toBe(429);
+    expect(lastHostPoll!.json()).toMatchObject({
+      error: { code: 'RATE_LIMITED' },
+    });
+    expect(Number(lastHostPoll!.headers['retry-after'])).toBeGreaterThan(0);
+
+    const guestPoll = await app.inject({
+      method: 'GET',
+      url: `/api/lobbies/${lobby.code}`,
+      remoteAddress: sharedIp,
+      headers: { 'x-lobby-token': guestToken },
+    });
+    expect(guestPoll.statusCode).toBe(200);
+    expect(Number(guestPoll.headers['x-ratelimit-remaining'])).toBe(
+      RATE_LIMITS.poll.max - 1,
+    );
   });
 });
