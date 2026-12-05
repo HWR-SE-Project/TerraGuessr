@@ -142,7 +142,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   registerResultsRoutes(app);
   const intelligence = createIntelligenceProvider({
     baseUrl: config.metNoBaseUrl,
-    userAgent: `TerraGuessr/0.1 (+${config.appBaseUrl ?? 'https://github.com/TerraGuessr'})`,
+    userAgent: config.metNoUserAgent,
     log: app.log,
   });
   registerLobbiesRoutes(app, undefined, { intelligence });

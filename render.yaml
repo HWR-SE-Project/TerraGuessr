@@ -36,6 +36,8 @@ services:
       # Weather & elevation provider (MET Norway Locationforecast 2.0 /complete).
       - key: MET_NO_BASE_URL
         value: https://api.met.no
+      - key: MET_NO_USER_AGENT
+        value: "TerraGuessr/0.1.0 (+https://github.com/HWR-SE-Project/TerraGuessr)"
       # Neon direct PostgreSQL connection string (must include ?sslmode=require).
       - key: DATABASE_URL
         sync: false

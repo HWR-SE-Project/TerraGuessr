@@ -8,6 +8,8 @@ export interface Env {
   /** Precomputed origins permitted by same-site mutation checks. */
   allowedOrigins?: ReadonlySet<string>;
   metNoBaseUrl: string;
+  /** Identifying User-Agent header sent to MET Norway (ToS requirement). */
+  metNoUserAgent?: string;
   logLevel: string;
   googleClientId?: string;
   googleClientSecret?: string;
@@ -27,6 +29,8 @@ export interface Env {
 
 const DEFAULT_PORT = 3000;
 const DEFAULT_MET_NO_BASE_URL = 'https://api.met.no';
+export const DEFAULT_MET_NO_USER_AGENT =
+  'TerraGuessr/0.1.0 (+https://github.com/HWR-SE-Project/TerraGuessr)';
 const DEFAULT_LOG_LEVEL = 'info';
 const VALID_LOG_LEVELS = new Set([
   'trace',
@@ -69,6 +73,14 @@ function parseLogLevel(raw: string | undefined): string {
   const value = raw?.trim() || DEFAULT_LOG_LEVEL;
   if (!VALID_LOG_LEVELS.has(value)) {
     throw new Error(`Invalid LOG_LEVEL value: "${value}"`);
+  }
+  return value;
+}
+
+function parseUserAgent(raw: string | undefined): string {
+  const value = raw?.trim() || DEFAULT_MET_NO_USER_AGENT;
+  if (/[\r\n]/.test(value)) {
+    throw new Error('Invalid MET_NO_USER_AGENT value');
   }
   return value;
 }
@@ -147,6 +159,7 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): Env {
     corsOrigin: rawCorsOrigin || false,
     allowedOrigins,
     metNoBaseUrl,
+    metNoUserAgent: parseUserAgent(env.MET_NO_USER_AGENT),
     logLevel: parseLogLevel(env.LOG_LEVEL),
     googleClientId,
     googleClientSecret,

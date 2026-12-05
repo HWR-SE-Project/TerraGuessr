@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import Fastify from 'fastify';
 import type { PrismaClient } from '@prisma/client';
+import { DEFAULT_MET_NO_USER_AGENT } from '../../src/config/env.js';
 import { createIntelligenceProvider } from '../../src/modules/intelligence/service.js';
 import { registerSingleplayerRoutes } from '../../src/modules/singleplayer/routes.js';
 import { registerErrorHandler } from '../../src/plugins/errorHandler.js';
@@ -194,6 +195,24 @@ describe('MET Norway intelligence provider boundary', () => {
     now += 11 * 60_000;
     expect((await get(59.9139, 10.7522)).cached).toBe(false);
     expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends the default ToS-compliant MET Norway User-Agent when none is provided', async () => {
+    const fetcher = vi.fn(async (_input: URL | RequestInfo, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      expect(headers['User-Agent']).toBe(DEFAULT_MET_NO_USER_AGENT);
+      expect(headers['User-Agent']).toContain('TerraGuessr/');
+      expect(headers['User-Agent']).toContain('https://github.com/HWR-SE-Project/TerraGuessr');
+      return metNoResponse('2026-11-19T12:00:00Z', { hours: 0 });
+    });
+
+    const get = createIntelligenceProvider({
+      fetcher: fetcher as typeof fetch,
+      now: () => Date.parse('2026-11-19T12:05:00Z'),
+    });
+
+    await get(59.9139, 10.7522);
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
   it('rejects bogus units and out-of-range values without inferring biome or climate', async () => {

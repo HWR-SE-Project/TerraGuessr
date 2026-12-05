@@ -1,6 +1,7 @@
 import type { GeographicIntelligence } from './contract.js';
 import { isFreshWeatherTimestamp } from './validate.js';
 import { WEATHER_FETCH_TIMEOUT_MS } from '../../config/constants.js';
+import { DEFAULT_MET_NO_USER_AGENT } from '../../config/env.js';
 
 type Weather = GeographicIntelligence['weather'];
 type Environment = GeographicIntelligence['environment'];
@@ -415,8 +416,7 @@ export function createIntelligenceProvider(
   const cache = new Cache<CachedObservation>();
   const pending = new Map<string, Promise<CachedObservation>>();
   const baseUrl = options.baseUrl ?? 'https://api.met.no';
-  const userAgent =
-    options.userAgent ?? 'TerraGuessr/0.1 (+https://github.com/TerraGuessr)';
+  const userAgent = options.userAgent ?? DEFAULT_MET_NO_USER_AGENT;
 
   let consecutiveFailures = 0;
   let circuitOpenUntil = 0;
