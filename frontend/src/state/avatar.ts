@@ -27,16 +27,16 @@ function validate(value: unknown): AvatarConfig {
   return result
 }
 
-function readGuest(): AvatarConfig {
-  try {
-    const raw = localStorage.getItem(GUEST_KEY)
-    return raw ? validate(JSON.parse(raw)) : { ...DEFAULT_AVATAR }
-  } catch {
-    return { ...DEFAULT_AVATAR }
-  }
-}
-
-const store = createStore<AvatarConfig>({ ...DEFAULT_AVATAR })
+const store = createStore<AvatarConfig>(
+  { ...DEFAULT_AVATAR },
+  {
+    persist: {
+      key: GUEST_KEY,
+      deserialize: (raw) => validate(JSON.parse(raw)),
+      syncTabs: true,
+    },
+  },
+)
 
 export function useAvatar(): AvatarConfig {
   return useStore(store)
@@ -46,31 +46,27 @@ export async function loadAvatar(isAuthed: boolean): Promise<void> {
   try {
     if (isAuthed) {
       const { avatarConfig } = await api.auth.getAvatar()
-      store.set(avatarConfig ? validate(avatarConfig) : { ...DEFAULT_AVATAR })
+      store.set(avatarConfig ? validate(avatarConfig) : { ...DEFAULT_AVATAR }, { persist: false })
     } else {
-      store.set(readGuest())
+      store.hydrate()
     }
   } catch {
-    store.set(readGuest())
+    store.hydrate()
   }
 }
 
 export async function saveAvatar(config: AvatarConfig, isAuthed: boolean): Promise<void> {
   const valid = validate(config)
-  store.set(valid)
   if (isAuthed) {
+    store.set(valid, { persist: false })
     await api.auth.saveAvatar(valid)
   } else {
-    try {
-      localStorage.setItem(GUEST_KEY, JSON.stringify(valid))
-    } catch {
-      /* ignore */
-    }
+    store.set(valid)
   }
 }
 
 export function updateAvatarPart(part: AvatarPart, value: string | null): void {
-  store.set({ ...store.get(), [part]: value })
+  store.set({ ...store.get(), [part]: value }, { persist: false })
 }
 
 export const AVATAR_PALETTE: { name: string; value: string }[] = [

@@ -25,22 +25,48 @@ const defaults: PreferenceState = {
   ready: false,
 }
 
-function readGuest(): PreferenceState {
-  try {
-    const raw = localStorage.getItem(GUEST_KEY)
-    return raw ? { ...defaults, ...JSON.parse(raw), ready: true } : { ...defaults, ready: true }
-  } catch {
-    return { ...defaults, ready: true }
+function parseGuest(raw: string): PreferenceState | undefined {
+  const parsed: unknown = JSON.parse(raw)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+  const record = parsed as Record<string, unknown>
+  return {
+    language: record.language === 'de' ? 'de' : defaults.language,
+    soundFxVolume:
+      typeof record.soundFxVolume === 'number' && Number.isFinite(record.soundFxVolume)
+        ? record.soundFxVolume
+        : defaults.soundFxVolume,
+    musicVolume:
+      typeof record.musicVolume === 'number' && Number.isFinite(record.musicVolume)
+        ? record.musicVolume
+        : defaults.musicVolume,
+    fullscreen: typeof record.fullscreen === 'boolean' ? record.fullscreen : defaults.fullscreen,
+    ready: true,
   }
 }
 
-const store = createStore<PreferenceState>({ ...defaults, ready: false })
+const store = createStore<PreferenceState>(
+  { ...defaults, ready: false },
+  {
+    persist: {
+      key: GUEST_KEY,
+      deserialize: parseGuest,
+      serialize: (value) =>
+        JSON.stringify({
+          language: value.language,
+          soundFxVolume: value.soundFxVolume,
+          musicVolume: value.musicVolume,
+          fullscreen: value.fullscreen,
+        }),
+      syncTabs: true,
+    },
+  },
+)
 
 if (typeof document !== 'undefined') {
   document.addEventListener('fullscreenchange', () => {
     const active = Boolean(document.fullscreenElement)
     if (store.get().fullscreen !== active) {
-      store.set({ ...store.get(), fullscreen: active })
+      store.set({ ...store.get(), fullscreen: active }, { persist: false })
     }
   })
 }
@@ -51,15 +77,21 @@ export function usePreferences(): PreferenceState {
 
 export function hydratePreferences(isAuthed: boolean, prefs?: UserPreferences | null): void {
   if (isAuthed && prefs) {
-    store.set({
-      language: prefs.language,
-      soundFxVolume: prefs.soundFxVolume,
-      musicVolume: prefs.musicVolume,
-      fullscreen: prefs.fullscreen,
-      ready: true,
-    })
+    store.set(
+      {
+        language: prefs.language,
+        soundFxVolume: prefs.soundFxVolume,
+        musicVolume: prefs.musicVolume,
+        fullscreen: prefs.fullscreen,
+        ready: true,
+      },
+      { persist: false },
+    )
   } else {
-    store.set(readGuest())
+    const hydrated = store.hydrate()
+    if (!hydrated.ready) {
+      store.set({ ...hydrated, ready: true }, { persist: false })
+    }
   }
 }
 
@@ -68,11 +100,6 @@ export async function updatePreference(
 ): Promise<void> {
   const next = { ...store.get(), ...changes }
   store.set(next)
-  try {
-    localStorage.setItem(GUEST_KEY, JSON.stringify({ ...next, ready: undefined }))
-  } catch {
-    /* ignore */
-  }
   // Best-effort account sync; guests simply persist locally.
   try {
     await api.auth.updatePreferences(changes)
