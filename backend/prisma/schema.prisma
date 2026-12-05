@@ -356,8 +356,8 @@ model StreetRoundAttempt {
 // `sessionId` + `roundNumber` allow archived rounds to be regrouped per game.
 model GameResult {
   id                   String     @id
-  userId               String?
-  user                 User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId               String
+  user                 User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   mode                 GameMode
   difficulty           Difficulty
   sessionId            String // StreetGame.id or Lobby.id, no FK by design
